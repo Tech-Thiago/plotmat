@@ -1,9 +1,11 @@
 import {
   Activity,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   FolderOpen,
   Moon,
+  RotateCcw,
   ShieldCheck,
   Sun,
   Upload,
@@ -44,8 +46,10 @@ import {
   ReplicatesStatsPanel,
   ResidualsPlotSvg,
   ResultsSummary,
+  StandardsModal,
   WarningsPanel,
 } from './components/results/index.ts';
+import { ConfirmDialog } from './components/ui/index.ts';
 import {
   ColumnMappingPanel,
   RawPreviewDrawer,
@@ -150,6 +154,14 @@ export function App() {
   const [selectedTechniqueId, setSelectedTechniqueId] = useState<string>(
     techniques[0]?.id ?? 'tensile',
   );
+  const activeTechnique = useMemo(
+    () =>
+      techniques.find((tech) => tech.id === selectedTechniqueId) ??
+      techniques[0] ??
+      tensileModule,
+    [techniques, selectedTechniqueId],
+  );
+  const [standardsModalOpen, setStandardsModalOpen] = useState(false);
 
   const svgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
@@ -176,6 +188,24 @@ export function App() {
     useState<PublicationPlotConfig>(DEFAULT_PUBLICATION_PLOT_CONFIG);
   const [brushNotice, setBrushNotice] = useState<AnalysisWarning | null>(null);
   const [activeTab, setActiveTab] = useState<BottomTabId>('diagnostics');
+  const [confirmNewSessionOpen, setConfirmNewSessionOpen] = useState(false);
+
+  const handleRequestNewSession = () => {
+    if (specimens.length === 0) return;
+    setConfirmNewSessionOpen(true);
+  };
+
+  const handleConfirmNewSession = () => {
+    workspace.clearAllSpecimens();
+    setFinePublicationConfig({
+      ...DEFAULT_PUBLICATION_PLOT_CONFIG,
+      axisLimits: { ...DEFAULT_PUBLICATION_PLOT_CONFIG.axisLimits },
+    });
+    setPublicationConfig({ ...DEFAULT_PUBLICATION_CONFIG });
+    setBrushNotice(null);
+    setActiveTab('diagnostics');
+    setConfirmNewSessionOpen(false);
+  };
 
   const tensileResult = activeSpecimen?.result ?? null;
 
@@ -339,19 +369,40 @@ export function App() {
       <header className="sticky top-0 z-30 h-15 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#111827]/95">
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-3 sm:gap-4">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-600/10 text-blue-600 dark:bg-sky-400/10 dark:text-sky-400">
-                <Activity className="h-4 w-4" aria-hidden="true" />
+            {specimens.length > 0 ? (
+              <button
+                type="button"
+                onClick={handleRequestNewSession}
+                title="Voltar à tela inicial"
+                className="-ml-1.5 flex cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-slate-100/90 dark:hover:bg-slate-800/70"
+              >
+                <div className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-600/10 text-blue-600 dark:bg-sky-400/10 dark:text-sky-400">
+                  <Activity className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div className="flex items-baseline gap-2.5">
+                  <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                    PlotMat
+                  </h1>
+                  <span className="hidden text-[13px] font-medium text-slate-600 sm:inline dark:text-slate-300">
+                    Caracterização de Materiais
+                  </span>
+                </div>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-600/10 text-blue-600 dark:bg-sky-400/10 dark:text-sky-400">
+                  <Activity className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div className="flex items-baseline gap-2.5">
+                  <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                    PlotMat
+                  </h1>
+                  <span className="hidden text-[13px] font-medium text-slate-600 sm:inline dark:text-slate-300">
+                    Caracterização de Materiais
+                  </span>
+                </div>
               </div>
-              <div className="flex items-baseline gap-2.5">
-                <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-                  PlotMat
-                </h1>
-                <span className="hidden text-[13px] font-medium text-slate-600 sm:inline dark:text-slate-300">
-                  Caracterização de Materiais
-                </span>
-              </div>
-            </div>
+            )}
 
             <span className="hidden h-4 w-px bg-slate-200 sm:inline-block dark:bg-slate-800" />
 
@@ -371,9 +422,36 @@ export function App() {
                 ))}
               </select>
             </label>
+
+            <button
+              type="button"
+              onClick={() => setStandardsModalOpen(true)}
+              aria-label="Normas e Referências"
+              title="Normas e Referências da técnica selecionada"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm leading-snug font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-700 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-200 dark:hover:border-sky-500/40 dark:hover:bg-slate-800 dark:hover:text-sky-300"
+            >
+              <BookOpen
+                className="h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400"
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">Normas e Referências</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2.5">
+            {specimens.length > 0 && (
+              <button
+                type="button"
+                onClick={handleRequestNewSession}
+                aria-label="Nova sessão"
+                title="Limpar amostras e voltar à tela inicial"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm leading-snug font-medium text-slate-700 transition-colors hover:border-amber-300 hover:bg-amber-50/80 hover:text-amber-800 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-200 dark:hover:border-amber-500/40 dark:hover:bg-amber-950/30 dark:hover:text-amber-300"
+              >
+                <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Nova sessão</span>
+              </button>
+            )}
+
             <div
               title="Processamento 100% local no navegador — seus dados não saem desta máquina"
               className="hidden items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50/70 px-3 py-1 text-xs font-medium text-emerald-800 md:inline-flex dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
@@ -427,6 +505,7 @@ export function App() {
                 onToggleVisible={workspace.toggleSpecimenVisibility}
                 onToggleIncludeInStats={workspace.toggleSpecimenIncludeInStats}
                 onRemove={workspace.removeSpecimen}
+                onClearAll={handleRequestNewSession}
               />
 
               <SidebarSection
@@ -459,10 +538,7 @@ export function App() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setBrushNotice(null);
-                          workspace.clearSession();
-                        }}
+                        onClick={handleRequestNewSession}
                         title="Voltar à tela inicial e exemplos"
                         className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                       >
@@ -723,7 +799,7 @@ export function App() {
                     ))}
 
                   {activeTab === 'methodology' && (
-                    <MethodologyPanel methodology={tensileModule.methodology} />
+                    <MethodologyPanel methodology={activeTechnique.methodology} />
                   )}
                 </div>
               </section>
@@ -731,6 +807,23 @@ export function App() {
           </div>
         )}
       </main>
+
+      <StandardsModal
+        open={standardsModalOpen}
+        onClose={() => setStandardsModalOpen(false)}
+        techniqueName={activeTechnique.name}
+        methodology={activeTechnique.methodology}
+      />
+
+      <ConfirmDialog
+        open={confirmNewSessionOpen}
+        title="Iniciar nova sessão?"
+        message={`Você tem ${specimens.length} ${specimens.length === 1 ? 'amostra carregada' : 'amostras carregadas'}. Voltar à tela inicial vai limpar os dados e ajustes desta sessão.`}
+        cancelLabel="Cancelar"
+        confirmLabel="Limpar e voltar ao início"
+        onCancel={() => setConfirmNewSessionOpen(false)}
+        onConfirm={handleConfirmNewSession}
+      />
     </div>
   );
 }

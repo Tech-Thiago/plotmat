@@ -100,6 +100,8 @@ export const tensileMethodology: MethodologyDoc = {
     'Ensaio uniaxial quase-estático com distribuição uniforme de tensões no trecho útil até o início da estricção.',
     'Comportamento elástico linear válido no intervalo selecionado para regressão pela Lei de Hooke.',
     'Conservação de volume plástico (A₀L₀ = AL) e seção transversal uniforme para conversão à curva verdadeira, válidas apenas até o início da estricção (σ_UTS).',
+    'Estatística de lotes de réplicas calculada com desvio-padrão amostral (denominador n − 1) e coeficiente de variação CV% = (s / média) × 100.',
+    'Suavização opcional por filtro polinomial de Savitzky-Golay aplicada de forma não destrutiva, preservando inclinações, picos e a série bruta original.',
   ],
   limitations: [
     'Após o UTS em materiais dúcteis ocorre estricção localizada; a hipótese de volume constante com seção uniforme deixa de valer e valores de engenharia subestimam a tensão verdadeira.',
@@ -107,6 +109,73 @@ export const tensileMethodology: MethodologyDoc = {
     'Materiais com escoamento descontínuo (platô de Lüders em aços baixo carbono) exigem interpretação adicional além do offset 0,2%.',
     'Deslocamento medido pela travessa sem extensômetro acoplado inclui a compliância da máquina e pode subestimar o módulo E.',
     'Em polímeros viscoelásticos e elastômeros, a região elástica depende fortemente da taxa de deformação e temperatura.',
+  ],
+  appliedStandards: [
+    {
+      code: 'ASTM E8 / E8M',
+      organization: 'ASTM International',
+      title: 'Standard Test Methods for Tension Testing of Metallic Materials',
+      scope:
+        'Métodos padronizados de ensaio de tração uniaxial em materiais metálicos à temperatura ambiente, cobrindo preparação de corpos de prova e determinação de propriedades elásticas, escoamento, resistência máxima e ductilidade.',
+      appliedInPlotMat:
+        'Aplicada na conversão de força/deslocamento para tensão e deformação de engenharia (σ = F / A₀, ε = ΔL / L₀), definição do módulo de elasticidade (E), limite de escoamento pelo método do offset (0,2%), limite de resistência à tração (σ_UTS) e alongamento na ruptura (ε_f).',
+    },
+    {
+      code: 'ASTM D638',
+      organization: 'ASTM International',
+      title: 'Standard Test Method for Tensile Properties of Plastics',
+      scope:
+        'Procedimento de ensaio de tração para polímeros rígidos e semirrígidos, incluindo corpos de prova normalizados e compensação da região inicial não linear (Annex A1 — Toe Compensation).',
+      appliedInPlotMat:
+        'Aplicada no tratamento da região inicial de acomodação mecânica (toe compensation, prolongando a reta elástica até σ = 0), suporte a corpos de prova poliméricos de seção retangular/cilíndrica e cálculo de propriedades nominais.',
+    },
+    {
+      code: 'ASTM E646',
+      organization: 'ASTM International',
+      title:
+        'Standard Test Method for Tensile Strain-Hardening Exponents (n-Values) of Metallic Sheet Materials',
+      scope:
+        'Determinação experimental do expoente de encruamento (n) e do coeficiente de resistência (K) na região de deformação plástica uniforme de materiais metálicos.',
+      appliedInPlotMat:
+        'Aplicada na conversão para tensão e deformação verdadeiras até o início da estricção (σ_UTS) e no ajuste linear log–log da equação de Hollomon (σ_v = K · ε_v^n) para obtenção de K, n, R² e erro padrão de n.',
+    },
+    {
+      code: 'ASTM E111',
+      organization: 'ASTM International',
+      title:
+        "Standard Test Method for Young's Modulus, Tangent Modulus, and Chord Modulus",
+      scope:
+        'Diretrizes para determinação do módulo de Young, módulo tangente e módulo secante na região de comportamento elástico linear.',
+      appliedInPlotMat:
+        'Referência para determinação do módulo de Young (E) por regressão linear na região elástica selecionada, avaliação de linearidade via R², erro padrão da inclinação, RMSE e diagnóstico de resíduos.',
+    },
+    {
+      code: 'ABNT NBR ISO 6892-1 / ISO 6892-1',
+      organization: 'ABNT / ISO',
+      title:
+        'Materiais metálicos — Ensaio de tração — Parte 1: Método de ensaio à temperatura ambiente',
+      scope:
+        'Norma internacional e nacional de referência para ensaios de tração à temperatura ambiente, terminologia padronizada e expressão de resultados no Sistema Internacional (SI).',
+      appliedInPlotMat:
+        'Referência complementar de terminologia em português, unidades SI (MPa, GPa, MJ/m³) e reporte estatístico de lotes de réplicas com média, desvio-padrão amostral (n − 1) e coeficiente de variação (CV%).',
+    },
+  ],
+  bibliographicReferences: [
+    {
+      citation:
+        'CALLISTER, W. D.; RETHWISCH, D. G. Ciência e Engenharia de Materiais: Uma Introdução. 10. ed. Rio de Janeiro: LTC, 2020.',
+      note: 'Conceitos de tensão/deformação de engenharia e verdadeira, módulo de resiliência e tenacidade.',
+    },
+    {
+      citation:
+        'DIETER, G. E. Mechanical Metallurgy. 3. ed. New York: McGraw-Hill, 1986.',
+      note: 'Critério de instabilidade de Considère, estricção e lei de encruamento de Hollomon.',
+    },
+    {
+      citation:
+        'SAVITZKY, A.; GOLAY, M. J. E. Smoothing and Differentiation of Data by Simplified Least Squares Procedures. Analytical Chemistry, v. 36, n. 8, p. 1627–1639, 1964.',
+      note: 'Filtro polinomial opcional de suavização preservando inclinações e picos.',
+    },
   ],
   references: [
     {

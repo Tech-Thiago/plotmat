@@ -12,6 +12,7 @@ export interface SpecimensListPanelProps {
   onToggleVisible: (id: string) => void;
   onToggleIncludeInStats: (id: string) => void;
   onRemove: (id: string) => void;
+  onClearAll?: () => void;
 }
 
 /**
@@ -29,6 +30,7 @@ export function SpecimensListPanel({
   onToggleVisible,
   onToggleIncludeInStats,
   onRemove,
+  onClearAll,
 }: SpecimensListPanelProps) {
   const addInputRef = useRef<HTMLInputElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -53,15 +55,28 @@ export function SpecimensListPanel({
         <h2 className="tabular-nums text-sm font-semibold tracking-tight text-slate-800 dark:text-slate-100">
           Amostras carregadas ({specimens.length})
         </h2>
-        <button
-          type="button"
-          onClick={() => addInputRef.current?.click()}
-          title="Adicionar um ou mais arquivos .csv ou .txt à sessão"
-          className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/80 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          Adicionar
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onClearAll && specimens.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearAll}
+              title="Remover todas as amostras e voltar ao início"
+              aria-label="Remover todas as amostras e voltar ao início"
+              className="inline-flex items-center rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-300 dark:hover:border-red-900/60 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+            >
+              Limpar
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => addInputRef.current?.click()}
+            title="Adicionar um ou mais arquivos .csv ou .txt à sessão"
+            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/80 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Adicionar
+          </button>
+        </div>
         <input
           ref={addInputRef}
           type="file"

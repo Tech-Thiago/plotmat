@@ -190,6 +190,32 @@ export interface MethodologyReference {
 }
 
 /**
+ * Norma técnica aplicada nos cálculos de uma técnica experimental.
+ */
+export interface AppliedStandard {
+  /** Código identificador da norma (ex.: `ASTM E8 / E8M`). */
+  code: string;
+  /** Organização emissora (ex.: `ASTM International`, `ABNT / ISO`). */
+  organization: string;
+  /** Título oficial da norma. */
+  title: string;
+  /** Resumo curto do escopo coberto pela norma. */
+  scope: string;
+  /** Explicação clara de onde e como a norma é aplicada nos cálculos do PlotMat. */
+  appliedInPlotMat: string;
+}
+
+/**
+ * Referência bibliográfica acadêmica ou técnica de suporte à metodologia.
+ */
+export interface BibliographicReference {
+  /** Referência completa em formato acadêmico limpo (ABNT/técnico). */
+  citation: string;
+  /** Nota breve indicando qual conceito ou modelo é fundamentado pela obra. */
+  note?: string;
+}
+
+/**
  * Documentação metodológica transparente de um módulo de técnica.
  */
 export interface MethodologyDoc {
@@ -207,6 +233,10 @@ export interface MethodologyDoc {
   limitations: string[];
   /** Normas técnicas (ASTM/ISO/ABNT) e referências bibliográficas. */
   references: MethodologyReference[];
+  /** Normas técnicas detalhadas com escopo e aplicação exata no PlotMat. */
+  appliedStandards?: AppliedStandard[];
+  /** Referências bibliográficas de fundamentação teórica e numérica. */
+  bibliographicReferences?: BibliographicReference[];
 }
 
 /**

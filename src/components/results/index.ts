@@ -7,6 +7,10 @@ export {
   type MethodologyPanelProps,
 } from './MethodologyPanel.tsx';
 export {
+  StandardsModal,
+  type StandardsModalProps,
+} from './StandardsModal.tsx';
+export {
   ReplicatesStatsPanel,
   type ReplicatesStatsPanelProps,
 } from './ReplicatesStatsPanel.tsx';

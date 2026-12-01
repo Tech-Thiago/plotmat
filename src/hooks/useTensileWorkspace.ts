@@ -331,10 +331,13 @@ export function useTensileWorkspace() {
     [],
   );
 
-  const clearSession = useCallback(() => {
+  const clearAllSpecimens = useCallback(() => {
     setSpecimens([]);
     setActiveSpecimenId(null);
+    idCounterRef.current = 1;
   }, []);
+
+  const clearSession = clearAllSpecimens;
 
   const renameSpecimen = useCallback((id: string, nextName: string) => {
     const trimmed = nextName.trim();
@@ -554,6 +557,7 @@ export function useTensileWorkspace() {
     addFiles,
     loadPreset,
     replaceSpecimenFile,
+    clearAllSpecimens,
     clearSession,
     renameSpecimen,
     cycleSpecimenColor,
