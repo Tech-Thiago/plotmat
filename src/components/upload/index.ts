@@ -15,6 +15,7 @@ export {
 export { TreatmentPanel, type TreatmentPanelProps } from './TreatmentPanel.tsx';
 export {
   SpecimensListPanel,
+  type SpecimenListItem,
   type SpecimensListPanelProps,
 } from './SpecimensListPanel.tsx';
 export { WelcomeLanding, type WelcomeLandingProps } from './WelcomeLanding.tsx';

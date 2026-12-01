@@ -22,3 +22,12 @@ export {
   type PlotSeriesEntry,
   type TensilePlotSvgProps,
 } from './TensilePlotSvg.tsx';
+export {
+  DEFAULT_UVVIS_PLOT_CONFIG,
+  UvVisPlot,
+  type UvVisPlotConfig,
+  type UvVisPlotProps,
+  type UvVisPlotSeriesEntry,
+  type UvVisPlotViewMode,
+  type UvVisSpectrumYAxisMode,
+} from './UvVisPlot.tsx';

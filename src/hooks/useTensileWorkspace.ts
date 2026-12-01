@@ -2,10 +2,15 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   inspectRawFile,
   parseTabularData,
+  readScientificFile,
   type ParseOptions,
   type RawInput,
 } from '../core/parser/index.ts';
-import type { ParsedTable, RawFilePreview } from '../core/types/index.ts';
+import type {
+  AnalysisWarning,
+  ParsedTable,
+  RawFilePreview,
+} from '../core/types/index.ts';
 import type {
   CrossSectionGeometry,
   ForceUnit,
@@ -160,20 +165,62 @@ function buildParseOptions(
   };
 }
 
+function mergeWarnings(
+  extraWarnings: readonly AnalysisWarning[] | undefined,
+  baseWarnings: readonly AnalysisWarning[],
+): AnalysisWarning[] {
+  if (!extraWarnings || extraWarnings.length === 0) {
+    return [...baseWarnings];
+  }
+  const seenCodes = new Set(baseWarnings.map((w) => w.code));
+  const merged = [...baseWarnings];
+  for (const warning of extraWarnings) {
+    if (!seenCodes.has(warning.code)) {
+      merged.unshift(warning);
+      seenCodes.add(warning.code);
+    }
+  }
+  return merged;
+}
+
 function buildSessionFromRaw(options: {
   id: string;
   fileName: string;
   rawBuffer: RawInput;
   color: string;
   customName?: string;
+  detectedEncoding?: string;
+  fileSizeBytes?: number;
+  extraWarnings?: readonly AnalysisWarning[];
   mappingOverride?: Partial<TensileMappingState>;
   paramsOverride?: Partial<TensileParams>;
 }): SpecimenSession {
-  const { id, fileName, rawBuffer, color, customName, mappingOverride, paramsOverride } =
-    options;
+  const {
+    id,
+    fileName,
+    rawBuffer,
+    color,
+    customName,
+    detectedEncoding,
+    fileSizeBytes,
+    extraWarnings,
+    mappingOverride,
+    paramsOverride,
+  } = options;
   const parseOptions: ParserOverrideState = {};
-  const rawPreview = inspectRawFile(rawBuffer, { fileName });
-  const parsedTable = parseTabularData(rawBuffer, buildParseOptions(fileName, parseOptions));
+  const basePreview = inspectRawFile(rawBuffer, { fileName });
+  const rawPreview: RawFilePreview = {
+    ...basePreview,
+    encoding: detectedEncoding ?? basePreview.encoding,
+    fileSizeBytes: fileSizeBytes ?? basePreview.fileSizeBytes,
+    warnings: mergeWarnings(extraWarnings, basePreview.warnings),
+  };
+  const baseTable = parseTabularData(rawBuffer, buildParseOptions(fileName, parseOptions));
+  const parsedTable: ParsedTable = {
+    ...baseTable,
+    encoding: detectedEncoding ?? baseTable.encoding,
+    warnings: mergeWarnings(extraWarnings, baseTable.warnings),
+  };
   const guessed = guessTensileMapping(parsedTable);
   const cleanName = customName?.trim() || fileName.replace(/\.[^.]+$/, '');
 
@@ -246,17 +293,20 @@ export function useTensileWorkspace() {
   const addFiles = useCallback(
     async (files: readonly File[]): Promise<SpecimenSession[]> => {
       if (files.length === 0) return [];
-      const buffers = await Promise.all(files.map((f) => f.arrayBuffer()));
+      const readResults = await Promise.all(files.map((f) => readScientificFile(f)));
 
       let created: SpecimenSession[] = [];
       setSpecimens((prev) => {
         const startColorIdx = prev.length;
-        created = files.map((file, idx) =>
+        created = readResults.map((result, idx) =>
           buildSessionFromRaw({
             id: nextId(),
-            fileName: file.name,
-            rawBuffer: buffers[idx],
+            fileName: result.fileName,
+            rawBuffer: result.text,
             color: getSeriesColor(startColorIdx + idx),
+            detectedEncoding: result.detectedEncoding,
+            fileSizeBytes: result.fileSizeBytes,
+            extraWarnings: result.warnings,
           }),
         );
         return [...prev, ...created];
@@ -315,15 +365,27 @@ export function useTensileWorkspace() {
   );
 
   const replaceSpecimenFile = useCallback(
-    (id: string, fileName: string, buffer: ArrayBuffer) => {
+    (
+      id: string,
+      fileName: string,
+      rawInput: RawInput,
+      meta?: {
+        detectedEncoding?: string;
+        fileSizeBytes?: number;
+        warnings?: readonly AnalysisWarning[];
+      },
+    ) => {
       setSpecimens((prev) =>
         prev.map((s) => {
           if (s.id !== id) return s;
           return buildSessionFromRaw({
             id: s.id,
             fileName,
-            rawBuffer: buffer,
+            rawBuffer: rawInput,
             color: s.color,
+            detectedEncoding: meta?.detectedEncoding,
+            fileSizeBytes: meta?.fileSizeBytes,
+            extraWarnings: meta?.warnings,
           });
         }),
       );
@@ -408,10 +470,17 @@ export function useTensileWorkspace() {
       setSpecimens((prev) =>
         prev.map((s) => {
           if (s.id !== id) return s;
-          const parsedTable = parseTabularData(
+          const baseTable = parseTabularData(
             s.rawBuffer,
             buildParseOptions(s.fileName, overrides),
           );
+          const parsedTable: ParsedTable = {
+            ...baseTable,
+            encoding:
+              typeof s.rawBuffer === 'string'
+                ? s.rawPreview.encoding
+                : baseTable.encoding,
+          };
           const clampedMapping = clampMappingColumns(s.mapping, parsedTable);
           const evaluated = evaluateSpecimen(
             parsedTable,

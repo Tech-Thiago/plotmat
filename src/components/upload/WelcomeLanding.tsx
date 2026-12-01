@@ -1,21 +1,33 @@
 import { ArrowRight, FileSpreadsheet, ShieldCheck, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { SCIENTIFIC_FILE_ACCEPT } from '../../core/parser/index.ts';
+import {
+  UVVIS_SAMPLE_PRESETS,
+  type UvVisSamplePreset,
+} from '../../modules/uvvis/index.ts';
 import { SAMPLE_DATASETS, type SampleDatasetPreset } from './sampleDatasets.ts';
 
 export interface WelcomeLandingProps {
+  techniqueId?: string;
   onFilesSelected: (files: File[]) => void;
   onSelectSample: (preset: SampleDatasetPreset) => void;
+  onSelectUvVisSample?: (preset: UvVisSamplePreset) => void;
+  onSelectUvVisBatch?: () => void;
 }
 
 /**
  * Estado inicial limpo e centralizado quando nenhum arquivo foi carregado ainda.
  */
 export function WelcomeLanding({
+  techniqueId = 'tensile',
   onFilesSelected,
   onSelectSample,
+  onSelectUvVisSample,
+  onSelectUvVisBatch,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const isUvVis = techniqueId === 'uvvis';
 
   const handleFileList = (fileList: FileList | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
@@ -36,10 +48,14 @@ export function WelcomeLanding({
               </span>
             </div>
             <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              Carregar ensaio experimental
+              {isUvVis
+                ? 'Carregar espectro UV-Vis / Tauc Plot'
+                : 'Carregar ensaio experimental'}
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-              Importe arquivos tabulares (.csv ou .txt) de máquinas universais EMIC, Instron, Shimadzu ou planilhas.
+              {isUvVis
+                ? 'Importe espectros de absorbância, transmitância (%T) ou refletância difusa (%R) de equipamentos Shimadzu, Cary, PerkinElmer, OceanView ou planilhas.'
+                : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -78,16 +94,16 @@ export function WelcomeLanding({
             <Upload className="h-5 w-5 text-blue-600 dark:text-sky-400" aria-hidden="true" />
           </div>
           <p className="mt-3 text-base font-semibold text-slate-900 dark:text-slate-100">
-            Arraste um ou mais arquivos .csv ou .txt aqui, ou clique para selecionar
+            Arraste um ou mais arquivos de dados aqui, ou clique para selecionar
           </p>
           <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-            Suporte a múltiplas réplicas simultâneas, detecção automática de UTF-8 / Windows-1252, delimitadores, metadados e unidades
+            CSV, TXT, TSV, DAT, ASC, XY, SP, JCAMP-DX (.jdx/.dx) e Excel (.xlsx/.xls) · UTF-8, UTF-16 ou Windows-1252
           </p>
           <input
             ref={inputRef}
             type="file"
             multiple
-            accept=".csv,.txt,text/csv,text/plain"
+            accept={SCIENTIFIC_FILE_ACCEPT}
             className="hidden"
             onChange={(e) => {
               handleFileList(e.target.files);
@@ -103,45 +119,140 @@ export function WelcomeLanding({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {SAMPLE_DATASETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => onSelectSample(preset)}
-                className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
-                      <FileSpreadsheet
-                        className="h-4 w-4 text-blue-600 dark:text-sky-400"
+          <div
+            className={`grid grid-cols-1 gap-3 ${
+              isUvVis ? 'md:grid-cols-3' : 'md:grid-cols-2'
+            }`}
+          >
+            {isUvVis ? (
+              <>
+                {UVVIS_SAMPLE_PRESETS.map((preset, idx) => {
+                  const buttonTitle =
+                    idx === 0
+                      ? 'Carregar exemplo: ZnO (Band Gap)'
+                      : 'Carregar exemplo: Solução / Pico λ_max';
+                  const badges =
+                    idx === 0
+                      ? ['Absorbância', 'Tauc Direto', 'Eg ≈ 3,25 eV']
+                      : ['Absorbância', 'Beer-Lambert', 'λ_max ≈ 525 nm'];
+
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSelectUvVisSample?.(preset)}
+                      className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                            <FileSpreadsheet
+                              className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                              aria-hidden="true"
+                            />
+                            {buttonTitle}
+                          </span>
+                          <ArrowRight
+                            className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                          {preset.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {badges.map((badge) => (
+                          <span
+                            key={badge}
+                            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                          >
+                            {badge}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => onSelectUvVisBatch?.()}
+                  className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                        <FileSpreadsheet
+                          className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                          aria-hidden="true"
+                        />
+                        Carregar lote: 3 amostras de ZnO
+                      </span>
+                      <ArrowRight
+                        className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
                         aria-hidden="true"
                       />
-                      {preset.shortLabel}
-                    </span>
-                    <ArrowRight
-                      className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
-                      aria-hidden="true"
-                    />
+                    </div>
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                      Três espectros de ZnO (400 °C, 500 °C e 600 °C) para sobreposição, normalização 0–1 e estatística de lote.
+                    </p>
                   </div>
-                  <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                    {preset.description}
-                  </p>
-                </div>
 
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {preset.badges.map((badge) => (
-                    <span
-                      key={badge}
-                      className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
-                    >
-                      {badge}
-                    </span>
-                  ))}
-                </div>
-              </button>
-            ))}
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {['3 réplicas', 'Normalização 0–1', 'Estatística n − 1'].map(
+                      (badge) => (
+                        <span
+                          key={badge}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                        >
+                          {badge}
+                        </span>
+                      ),
+                    )}
+                  </div>
+                </button>
+              </>
+            ) : (
+              SAMPLE_DATASETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onSelectSample(preset)}
+                    className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                          <FileSpreadsheet
+                            className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                            aria-hidden="true"
+                          />
+                          {preset.shortLabel}
+                        </span>
+                        <ArrowRight
+                          className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                        {preset.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {preset.badges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                        >
+                          {badge}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                )))}
           </div>
         </div>
       </div>

@@ -1,9 +1,17 @@
 import { Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { SpecimenSession } from '../../hooks/useTensileWorkspace.ts';
+import { SCIENTIFIC_FILE_ACCEPT } from '../../core/parser/index.ts';
+
+export interface SpecimenListItem {
+  id: string;
+  name: string;
+  color: string;
+  visible: boolean;
+  includeInStats: boolean;
+}
 
 export interface SpecimensListPanelProps {
-  specimens: readonly SpecimenSession[];
+  specimens: readonly SpecimenListItem[];
   activeSpecimenId: string | null;
   onSelect: (id: string) => void;
   onAddFiles: (files: File[]) => void;
@@ -36,7 +44,7 @@ export function SpecimensListPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
 
-  const startEditing = (specimen: SpecimenSession) => {
+  const startEditing = (specimen: SpecimenListItem) => {
     setEditingId(specimen.id);
     setDraftName(specimen.name);
   };
@@ -70,7 +78,7 @@ export function SpecimensListPanel({
           <button
             type="button"
             onClick={() => addInputRef.current?.click()}
-            title="Adicionar um ou mais arquivos .csv ou .txt à sessão"
+            title="Adicionar um ou mais arquivos (.csv, .txt, .dat, .jdx, .xlsx, ...) à sessão"
             className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/80 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -81,7 +89,7 @@ export function SpecimensListPanel({
           ref={addInputRef}
           type="file"
           multiple
-          accept=".csv,.txt,text/csv,text/plain"
+          accept={SCIENTIFIC_FILE_ACCEPT}
           className="hidden"
           onChange={(e) => {
             if (e.target.files && e.target.files.length > 0) {

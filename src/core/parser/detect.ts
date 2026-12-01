@@ -5,6 +5,7 @@ import type {
   RawFilePreview,
 } from '../types/index.ts';
 import { decodeBuffer, normalizeLines, type RawInput } from './decode.ts';
+import { isJcampContent, parseJcampFromDecoded } from './jcamp.ts';
 import {
   hasQuotedCommaDecimal,
   isExplicitDecimalToken,
@@ -39,6 +40,7 @@ export interface DetectedStructure {
   delimiter: DetectedDelimiter;
   decimalSeparator: DecimalSeparator;
   dataStartRowIndex: number;
+  dataEndRowIndex: number;
   columnCount: number;
   headerRowIndex: number | null;
   unitsRowIndex: number | null;
@@ -48,8 +50,12 @@ export interface DetectedStructure {
 
 const DELIMITERS: readonly DetectedDelimiter[] = [';', '\t', ',', 'whitespace'];
 const DECIMALS: readonly DecimalSeparator[] = ['.', ','];
-const SAMPLE_NON_EMPTY_LIMIT = 500;
-const MIN_CONTINUOUS_RUN = 3;
+const SAMPLE_NON_EMPTY_LIMIT = 2000;
+const MAX_CONSECUTIVE_EMPTY_IN_BLOCK = 2;
+const MAX_CONSECUTIVE_CORRUPTED_IN_BLOCK = 1;
+
+const MARKER_LINE_RE = /^(?:>{3,}.*<{3,}|>{3,}\s*(?:begin|end).*|##[A-Z0-9 _-]+=.*)$/i;
+const BLOCK_END_MARKER_RE = /^(?:>{3,}\s*end\b|##\s*end\s*=|\[end\b)/i;
 
 const DELIMITER_PRIORITY: Record<DetectedDelimiter, number> = {
   ';': 4,
@@ -202,6 +208,187 @@ function isRowAllNumeric(
   return true;
 }
 
+function isMarkerLine(trimmedLine: string): boolean {
+  return MARKER_LINE_RE.test(trimmedLine);
+}
+
+/**
+ * Divide uma linha de cabeçalho ou unidades em células compatíveis com `columnCount`.
+ * Para delimitador `whitespace`, tenta primeiro `\s+` e, se não bater com `columnCount`,
+ * faz fallback para múltiplos espaços (`\s{2,}`) ou `\t`.
+ */
+export function splitHeaderCells(
+  line: string,
+  delimiter: DetectedDelimiter,
+  columnCount: number,
+): string[] {
+  if (delimiter !== 'whitespace') {
+    return splitLine(line, delimiter);
+  }
+
+  const singleSpace = splitLine(line, 'whitespace');
+  if (singleSpace.length === columnCount) {
+    return singleSpace;
+  }
+
+  const multiSpace = line
+    .trim()
+    .split(/\s{2,}/)
+    .map((cell) => cell.trim())
+    .filter((cell) => cell.length > 0);
+  if (multiSpace.length === columnCount) {
+    return multiSpace;
+  }
+
+  if (line.includes('\t')) {
+    const tabSplit = line
+      .trim()
+      .split(/\t+/)
+      .map((cell) => cell.trim())
+      .filter((cell) => cell.length > 0);
+    if (tabSplit.length === columnCount) {
+      return tabSplit;
+    }
+  }
+
+  return singleSpace;
+}
+
+interface NumericBlockSpan {
+  startIndex: number;
+  endIndex: number;
+  validCount: number;
+}
+
+type LineClassification =
+  | 'empty'
+  | 'hardBreak'
+  | 'comment'
+  | 'valid'
+  | 'corruptedRow'
+  | 'text';
+
+function classifyBlockLine(
+  line: string,
+  delimiter: DetectedDelimiter,
+  decimalSeparator: DecimalSeparator,
+  columnCount: number,
+): LineClassification {
+  const trimmed = line.trim();
+  if (trimmed.length === 0) {
+    return 'empty';
+  }
+  if (BLOCK_END_MARKER_RE.test(trimmed)) {
+    return 'hardBreak';
+  }
+  if ((trimmed.startsWith('#') && !trimmed.startsWith('##')) || trimmed.startsWith('//')) {
+    return 'comment';
+  }
+
+  const cells = splitLine(line, delimiter);
+  if (cells.length === columnCount) {
+    if (isRowAllNumeric(cells, decimalSeparator)) {
+      return 'valid';
+    }
+    for (const cell of cells) {
+      if (parseNumberToken(cell, decimalSeparator) !== null) {
+        return 'corruptedRow';
+      }
+    }
+  }
+
+  return 'text';
+}
+
+function findMainNumericBlock(
+  lines: readonly string[],
+  delimiter: DetectedDelimiter,
+  decimalSeparator: DecimalSeparator,
+  columnCount: number,
+  startScanIndex: number,
+  endScanIndex: number,
+): NumericBlockSpan | null {
+  const maxIndex = Math.min(lines.length, endScanIndex);
+  let best: NumericBlockSpan | null = null;
+
+  let currentStart = -1;
+  let currentEnd = -1;
+  let currentValid = 0;
+  let consecutiveEmpty = 0;
+  let consecutiveCorrupted = 0;
+
+  const commitCurrent = () => {
+    if (
+      currentStart !== -1 &&
+      (best === null ||
+        currentValid > best.validCount ||
+        (currentValid === best.validCount && currentStart < best.startIndex))
+    ) {
+      best = {
+        startIndex: currentStart,
+        endIndex: currentEnd,
+        validCount: currentValid,
+      };
+    }
+    currentStart = -1;
+    currentEnd = -1;
+    currentValid = 0;
+    consecutiveEmpty = 0;
+    consecutiveCorrupted = 0;
+  };
+
+  for (let i = Math.max(0, startScanIndex); i < maxIndex; i += 1) {
+    const kind = classifyBlockLine(
+      lines[i],
+      delimiter,
+      decimalSeparator,
+      columnCount,
+    );
+
+    if (kind === 'valid') {
+      if (currentStart === -1) {
+        currentStart = i;
+      }
+      currentEnd = i;
+      currentValid += 1;
+      consecutiveEmpty = 0;
+      consecutiveCorrupted = 0;
+      continue;
+    }
+
+    if (currentStart === -1) {
+      continue;
+    }
+
+    if (kind === 'empty') {
+      consecutiveEmpty += 1;
+      if (consecutiveEmpty > MAX_CONSECUTIVE_EMPTY_IN_BLOCK) {
+        commitCurrent();
+      }
+      continue;
+    }
+
+    if (kind === 'comment') {
+      consecutiveEmpty = 0;
+      continue;
+    }
+
+    if (kind === 'corruptedRow') {
+      consecutiveEmpty = 0;
+      consecutiveCorrupted += 1;
+      if (consecutiveCorrupted > MAX_CONSECUTIVE_CORRUPTED_IN_BLOCK) {
+        commitCurrent();
+      }
+      continue;
+    }
+
+    commitCurrent();
+  }
+
+  commitCurrent();
+  return best;
+}
+
 function findPreviousNonEmptyIndex(lines: readonly string[], fromIndex: number): number | null {
   for (let i = fromIndex - 1; i >= 0; i -= 1) {
     if (lines[i].trim().length > 0) {
@@ -264,50 +451,12 @@ function findModalColumnCount(
   return singleColFreq > 0 ? 1 : 0;
 }
 
-function findDataStartIndex(
-  lines: readonly string[],
-  delimiter: DetectedDelimiter,
-  decimalSeparator: DecimalSeparator,
-  columnCount: number,
-  scanLimit: number,
-): number {
-  const maxIndex = Math.min(lines.length, scanLimit);
-  let runStart = -1;
-  let runLength = 0;
-  let bestRunStart = -1;
-  let bestRunLength = 0;
-
-  for (let i = 0; i < maxIndex; i += 1) {
-    if (lines[i].trim().length === 0) {
-      continue;
-    }
-    const cells = splitLine(lines[i], delimiter);
-    if (cells.length === columnCount && isRowAllNumeric(cells, decimalSeparator)) {
-      if (runStart === -1) {
-        runStart = i;
-      }
-      runLength += 1;
-      if (runLength > bestRunLength) {
-        bestRunStart = runStart;
-        bestRunLength = runLength;
-      }
-      if (runLength >= MIN_CONTINUOUS_RUN) {
-        return runStart;
-      }
-    } else {
-      runStart = -1;
-      runLength = 0;
-    }
-  }
-
-  return bestRunStart;
-}
-
 interface CandidateEvaluation {
   delimiter: DetectedDelimiter;
   decimalSeparator: DecimalSeparator;
   columnCount: number;
   dataStartRowIndex: number;
+  dataEndRowIndex: number;
   validRowCount: number;
   explicitDecimalCount: number;
   quotedCommaRows: number;
@@ -338,21 +487,29 @@ function evaluateCandidate(
   }
 
   const lastSampledLine = sampleIndices[sampleIndices.length - 1] + 1;
-  const dataStartRowIndex =
-    forcedDataStart !== undefined
-      ? forcedDataStart
-      : findDataStartIndex(lines, delimiter, decimalSeparator, columnCount, lastSampledLine);
+  const mainBlock = findMainNumericBlock(
+    lines,
+    delimiter,
+    decimalSeparator,
+    columnCount,
+    scanStart,
+    lastSampledLine,
+  );
 
-  if (dataStartRowIndex < 0) {
+  if (mainBlock === null) {
     return null;
   }
+
+  const dataStartRowIndex =
+    forcedDataStart !== undefined ? forcedDataStart : mainBlock.startIndex;
+  const dataEndRowIndex = mainBlock.endIndex;
 
   let validRowCount = 0;
   let explicitDecimalCount = 0;
   let quotedCommaRows = 0;
 
   for (const idx of sampleIndices) {
-    if (idx < dataStartRowIndex) {
+    if (idx < dataStartRowIndex || idx > dataEndRowIndex) {
       continue;
     }
     const line = lines[idx];
@@ -382,8 +539,8 @@ function evaluateCandidate(
 
   let headerMatchesColumnCount = false;
   const prevIdx = findPreviousNonEmptyIndex(lines, dataStartRowIndex);
-  if (prevIdx !== null) {
-    const prevCells = splitLine(lines[prevIdx], delimiter);
+  if (prevIdx !== null && !isMarkerLine(lines[prevIdx].trim())) {
+    const prevCells = splitHeaderCells(lines[prevIdx], delimiter, columnCount);
     if (
       prevCells.length === columnCount &&
       !isRowAllNumeric(prevCells, decimalSeparator)
@@ -419,6 +576,7 @@ function evaluateCandidate(
     decimalSeparator,
     columnCount,
     dataStartRowIndex,
+    dataEndRowIndex,
     validRowCount,
     explicitDecimalCount,
     quotedCommaRows,
@@ -446,7 +604,7 @@ function resolveHeaderAndUnitsRows(
     const nextIdx = findPreviousNonEmptyIndex(lines, dataStartRowIndex);
     let unitsRowIndex: number | null = null;
     if (nextIdx !== null && nextIdx > overrideHeaderRowIndex) {
-      const cells = splitLine(lines[nextIdx], delimiter);
+      const cells = splitHeaderCells(lines[nextIdx], delimiter, columnCount);
       if (cells.length === columnCount && isUnitsRow(cells)) {
         unitsRowIndex = nextIdx;
       }
@@ -455,19 +613,19 @@ function resolveHeaderAndUnitsRows(
   }
 
   const firstAbove = findPreviousNonEmptyIndex(lines, dataStartRowIndex);
-  if (firstAbove === null) {
+  if (firstAbove === null || isMarkerLine(lines[firstAbove].trim())) {
     return { headerRowIndex: null, unitsRowIndex: null };
   }
 
-  const firstCells = splitLine(lines[firstAbove], delimiter);
+  const firstCells = splitHeaderCells(lines[firstAbove], delimiter, columnCount);
   if (firstCells.length !== columnCount || isRowAllNumeric(firstCells, decimalSeparator)) {
     return { headerRowIndex: null, unitsRowIndex: null };
   }
 
   if (isUnitsRow(firstCells)) {
     const secondAbove = findPreviousNonEmptyIndex(lines, firstAbove);
-    if (secondAbove !== null) {
-      const secondCells = splitLine(lines[secondAbove], delimiter);
+    if (secondAbove !== null && !isMarkerLine(lines[secondAbove].trim())) {
+      const secondCells = splitHeaderCells(lines[secondAbove], delimiter, columnCount);
       if (
         secondCells.length === columnCount &&
         !isRowAllNumeric(secondCells, decimalSeparator)
@@ -481,7 +639,7 @@ function resolveHeaderAndUnitsRows(
 }
 
 /**
- * Detecta automaticamente delimitador, separador decimal, início dos dados numéricos,
+ * Detecta automaticamente delimitador, separador decimal, início e fim do bloco principal de dados,
  * linha de cabeçalho, linha dedicada de unidades e metadados anteriores à tabela.
  */
 export function detectStructure(
@@ -521,6 +679,7 @@ export function detectStructure(
       delimiter: fallbackDelimiter,
       decimalSeparator: fallbackDecimal,
       dataStartRowIndex: fallbackStart,
+      dataEndRowIndex: Math.max(fallbackStart - 1, -1),
       columnCount: 0,
       headerRowIndex: null,
       unitsRowIndex: null,
@@ -529,21 +688,40 @@ export function detectStructure(
     };
   }
 
+  const fullBlock = findMainNumericBlock(
+    lines,
+    best.delimiter,
+    best.decimalSeparator,
+    best.columnCount,
+    overrides?.dataStartRowIndex ?? 0,
+    lines.length,
+  );
+
+  const dataStartRowIndex =
+    overrides?.dataStartRowIndex !== undefined
+      ? overrides.dataStartRowIndex
+      : fullBlock !== null
+        ? fullBlock.startIndex
+        : best.dataStartRowIndex;
+
+  const dataEndRowIndex =
+    fullBlock !== null ? fullBlock.endIndex : best.dataEndRowIndex;
+
   const { headerRowIndex, unitsRowIndex } = resolveHeaderAndUnitsRows(
     lines,
     best.delimiter,
     best.decimalSeparator,
     best.columnCount,
-    best.dataStartRowIndex,
+    dataStartRowIndex,
     overrides?.headerRowIndex,
   );
 
   const metadataCutoff =
     headerRowIndex !== null
-      ? Math.min(headerRowIndex, best.dataStartRowIndex)
+      ? Math.min(headerRowIndex, dataStartRowIndex)
       : unitsRowIndex !== null
-        ? Math.min(unitsRowIndex, best.dataStartRowIndex)
-        : best.dataStartRowIndex;
+        ? Math.min(unitsRowIndex, dataStartRowIndex)
+        : dataStartRowIndex;
 
   const headerMetadata = lines
     .slice(0, metadataCutoff)
@@ -552,7 +730,8 @@ export function detectStructure(
   return {
     delimiter: best.delimiter,
     decimalSeparator: best.decimalSeparator,
-    dataStartRowIndex: best.dataStartRowIndex,
+    dataStartRowIndex,
+    dataEndRowIndex,
     columnCount: best.columnCount,
     headerRowIndex,
     unitsRowIndex,
@@ -594,6 +773,22 @@ export function inspectRawFile(
       detectedDelimiter: ';',
       detectedDecimalSeparator: ',',
       warnings,
+    };
+  }
+
+  if (isJcampContent(decoded.text, fileName)) {
+    const { table, metadata } = parseJcampFromDecoded(decoded, fileName);
+    return {
+      fileName,
+      fileSizeBytes: decoded.byteLength,
+      encoding: decoded.encoding,
+      rawLines: lines.slice(0, previewLineLimit),
+      totalLines: lines.length,
+      headerMetadata: metadata.rawHeaders,
+      dataStartRowIndex: metadata.dataStartLineIndex,
+      detectedDelimiter: table.detectedDelimiter,
+      detectedDecimalSeparator: table.detectedDecimalSeparator,
+      warnings: table.warnings,
     };
   }
 

@@ -1,5 +1,10 @@
 import { FileSpreadsheet, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
+import {
+  readScientificFile,
+  SCIENTIFIC_FILE_ACCEPT,
+  type RawInput,
+} from '../../core/parser/index.ts';
 import { SAMPLE_DATASETS, type SampleDatasetPreset } from './sampleDatasets.ts';
 
 export interface FileDropzoneProps {
@@ -8,7 +13,7 @@ export interface FileDropzoneProps {
   rowCount: number;
   columnCount: number;
   fileSizeBytes: number;
-  onFileLoaded: (fileName: string, buffer: ArrayBuffer) => void;
+  onFileLoaded: (fileName: string, content: RawInput) => void;
   onSelectSample: (preset: SampleDatasetPreset) => void;
 }
 
@@ -36,15 +41,15 @@ export function FileDropzone({
 
   const readFile = async (file: File | undefined) => {
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    onFileLoaded(file.name, buffer);
+    const result = await readScientificFile(file);
+    onFileLoaded(result.fileName, result.text);
   };
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-slate-800 dark:text-slate-100">
-          1. Arquivo de Dados (.csv / .txt)
+          1. Arquivo de Dados
         </h2>
       </div>
 
@@ -76,15 +81,15 @@ export function FileDropzone({
       >
         <Upload className="h-5 w-5 text-slate-500 dark:text-slate-300" aria-hidden="true" />
         <p className="mt-2 text-sm font-medium text-slate-800 dark:text-slate-100">
-          Arraste um arquivo .csv ou .txt aqui, ou clique para selecionar
+          Arraste um arquivo de equipamento aqui, ou clique para selecionar
         </p>
         <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-          Compatível com EMIC, Instron, Shimadzu (UTF-8 ou Windows-1252)
+          CSV, TXT, TSV, DAT, ASC, XY, SP, JCAMP-DX (.jdx/.dx) e Excel (.xlsx/.xls)
         </p>
         <input
           ref={inputRef}
           type="file"
-          accept=".csv,.txt,text/csv,text/plain"
+          accept={SCIENTIFIC_FILE_ACCEPT}
           className="hidden"
           onChange={(e) => {
             void readFile(e.target.files?.[0]);

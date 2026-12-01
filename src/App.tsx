@@ -11,6 +11,10 @@ import {
   Upload,
 } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  readScientificFile,
+  SCIENTIFIC_FILE_ACCEPT,
+} from './core/parser/index.ts';
 import type { AnalysisWarning } from './core/types/index.ts';
 import {
   computeCrossSectionAreaMm2,
@@ -22,11 +26,13 @@ import type {
 } from './core/export/index.ts';
 import { listTechniques } from './modules/registry.ts';
 import { tensileModule } from './modules/tensile/index.ts';
+import type { UvVisSamplePreset } from './modules/uvvis/index.ts';
 import { useTheme } from './hooks/useTheme.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
 } from './hooks/useTensileWorkspace.ts';
+import { useUvVisWorkspace } from './hooks/useUvVisWorkspace.ts';
 import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
@@ -34,12 +40,21 @@ import {
 } from './components/export/index.ts';
 import {
   DEFAULT_PUBLICATION_PLOT_CONFIG,
+  DEFAULT_UVVIS_PLOT_CONFIG,
   PlotToolbar,
   TensilePlotSvg,
+  UvVisPlot,
   type PlotDisplayOptions,
   type PlotSeriesEntry,
   type PublicationPlotConfig,
+  type UvVisPlotConfig,
+  type UvVisPlotSeriesEntry,
+  type UvVisPlotViewMode,
 } from './components/plot/index.ts';
+import {
+  UvVisParamsPanel,
+  UvVisResultsPanel,
+} from './components/uvvis/index.ts';
 import {
   HollomonDiagnosticsSvg,
   MethodologyPanel,
@@ -165,9 +180,23 @@ export function App() {
 
   const svgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
+  const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
 
   const workspace = useTensileWorkspace();
   const { specimens, activeSpecimen } = workspace;
+
+  const uvvisWorkspace = useUvVisWorkspace();
+  const [uvvisViewMode, setUvVisViewMode] =
+    useState<UvVisPlotViewMode>('spectrum');
+  const [uvvisPlotConfig, setUvVisPlotConfig] = useState<UvVisPlotConfig>(() => ({
+    ...DEFAULT_UVVIS_PLOT_CONFIG,
+    axisLimits: { ...DEFAULT_UVVIS_PLOT_CONFIG.axisLimits },
+  }));
+
+  const isUvVis = selectedTechniqueId === 'uvvis';
+  const activeSessionCount = isUvVis
+    ? uvvisWorkspace.specimens.length
+    : specimens.length;
 
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>({
     strainUnit: 'mm/mm',
@@ -191,11 +220,22 @@ export function App() {
   const [confirmNewSessionOpen, setConfirmNewSessionOpen] = useState(false);
 
   const handleRequestNewSession = () => {
-    if (specimens.length === 0) return;
+    if (activeSessionCount === 0) return;
     setConfirmNewSessionOpen(true);
   };
 
   const handleConfirmNewSession = () => {
+    if (isUvVis) {
+      uvvisWorkspace.clearAllSpecimens();
+      setUvVisPlotConfig({
+        ...DEFAULT_UVVIS_PLOT_CONFIG,
+        axisLimits: { ...DEFAULT_UVVIS_PLOT_CONFIG.axisLimits },
+      });
+      setUvVisViewMode('spectrum');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
     workspace.clearAllSpecimens();
     setFinePublicationConfig({
       ...DEFAULT_PUBLICATION_PLOT_CONFIG,
@@ -206,6 +246,58 @@ export function App() {
     setActiveTab('diagnostics');
     setConfirmNewSessionOpen(false);
   };
+
+  const handleUvVisFilesAdded = async (files: File[]) => {
+    const wasEmpty = uvvisWorkspace.specimens.length === 0;
+    const added = await uvvisWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setUvVisPlotConfig((prev) => ({
+        ...prev,
+        title:
+          added.length > 1
+            ? 'Espectroscopia UV-Vis — Comparativo'
+            : first.name,
+        axisLimits: { ...DEFAULT_UVVIS_PLOT_CONFIG.axisLimits },
+      }));
+      setUvVisViewMode('spectrum');
+    }
+  };
+
+  const handleSelectUvVisSample = (preset: UvVisSamplePreset) => {
+    const created = uvvisWorkspace.loadSamplePreset(preset);
+    setUvVisViewMode(preset.recommendedParams.taucEnabled ? 'tauc' : 'spectrum');
+    setUvVisPlotConfig((prev) => ({
+      ...prev,
+      title: created.name,
+      axisLimits: { ...DEFAULT_UVVIS_PLOT_CONFIG.axisLimits },
+    }));
+  };
+
+  const handleSelectUvVisBatch = () => {
+    uvvisWorkspace.loadDemoBatch();
+    setUvVisViewMode('spectrum');
+    setUvVisPlotConfig((prev) => ({
+      ...prev,
+      title: 'Lote ZnO (400–600 °C)',
+      axisLimits: { ...DEFAULT_UVVIS_PLOT_CONFIG.axisLimits },
+    }));
+  };
+
+  const uvvisPlotSeries: UvVisPlotSeriesEntry[] = useMemo(
+    () =>
+      uvvisWorkspace.specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === uvvisWorkspace.activeSpecimen?.id,
+        })),
+    [uvvisWorkspace.specimens, uvvisWorkspace.activeSpecimen?.id],
+  );
 
   const tensileResult = activeSpecimen?.result ?? null;
 
@@ -369,7 +461,7 @@ export function App() {
       <header className="sticky top-0 z-30 h-15 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#111827]/95">
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-3 sm:gap-4">
-            {specimens.length > 0 ? (
+            {activeSessionCount > 0 ? (
               <button
                 type="button"
                 onClick={handleRequestNewSession}
@@ -439,7 +531,7 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            {specimens.length > 0 && (
+            {activeSessionCount > 0 && (
               <button
                 type="button"
                 onClick={handleRequestNewSession}
@@ -479,8 +571,177 @@ export function App() {
 
       {/* Conteúdo principal */}
       <main className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
-        {!activeSpecimen ? (
+        {isUvVis ? (
+          !uvvisWorkspace.activeSpecimen ? (
+            <WelcomeLanding
+              techniqueId="uvvis"
+              onFilesSelected={(files) => {
+                void handleUvVisFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectUvVisSample={handleSelectUvVisSample}
+              onSelectUvVisBatch={handleSelectUvVisBatch}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={uvvisWorkspace.specimens}
+                  activeSpecimenId={uvvisWorkspace.activeSpecimen.id}
+                  onSelect={(id) => uvvisWorkspace.setActiveSpecimenId(id)}
+                  onAddFiles={(files) => {
+                    void handleUvVisFilesAdded(files);
+                  }}
+                  onCycleColor={uvvisWorkspace.cycleSpecimenColor}
+                  onRename={uvvisWorkspace.renameSpecimen}
+                  onToggleVisible={uvvisWorkspace.toggleSpecimenVisibility}
+                  onToggleIncludeInStats={
+                    uvvisWorkspace.toggleSpecimenIncludeInStats
+                  }
+                  onRemove={uvvisWorkspace.removeSpecimen}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <SidebarSection
+                  title="Arquivo & Inspeção"
+                  badge={`${uvvisWorkspace.activeSpecimen.parsedTable.rowCount}×${uvvisWorkspace.activeSpecimen.parsedTable.columns.length}`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-[#1A2234]/70">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {uvvisWorkspace.activeSpecimen.parsedTable.fileName}
+                        </div>
+                        <div className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {uvvisWorkspace.activeSpecimen.parsedTable.encoding} ·{' '}
+                          {(
+                            uvvisWorkspace.activeSpecimen.rawPreview.fileSizeBytes /
+                            1024
+                          )
+                            .toFixed(1)
+                            .replace('.', ',')}{' '}
+                          KB
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => uvvisFilePickerRef.current?.click()}
+                          title="Substituir o arquivo desta amostra"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestNewSession}
+                          title="Voltar à tela inicial e exemplos"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          ref={uvvisFilePickerRef}
+                          type="file"
+                          accept={SCIENTIFIC_FILE_ACCEPT}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file && uvvisWorkspace.activeSpecimen) {
+                              const targetId = uvvisWorkspace.activeSpecimen.id;
+                              void readScientificFile(file).then((result) => {
+                                uvvisWorkspace.replaceSpecimenFile(
+                                  targetId,
+                                  result.fileName,
+                                  result.text,
+                                  {
+                                    detectedEncoding: result.detectedEncoding,
+                                    fileSizeBytes: result.fileSizeBytes,
+                                    warnings: result.warnings,
+                                  },
+                                );
+                              });
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <RawPreviewDrawer
+                      preview={uvvisWorkspace.activeSpecimen.rawPreview}
+                      overrides={uvvisWorkspace.activeSpecimen.parseOptions}
+                      onChangeOverrides={(next) =>
+                        uvvisWorkspace.updateSpecimenParseOptions(
+                          uvvisWorkspace.activeSpecimen!.id,
+                          next,
+                        )
+                      }
+                    />
+                  </div>
+                </SidebarSection>
+
+                <SidebarSection title="Parâmetros & Tauc Plot">
+                  <UvVisParamsPanel
+                    columns={uvvisWorkspace.activeSpecimen.parsedTable.columns}
+                    xColIndex={uvvisWorkspace.activeSpecimen.xColIndex}
+                    yColIndex={uvvisWorkspace.activeSpecimen.yColIndex}
+                    params={uvvisWorkspace.activeSpecimen.params}
+                    result={uvvisWorkspace.activeSpecimen.result}
+                    onChangeColumns={(nextX, nextY, autoInfer) =>
+                      uvvisWorkspace.updateSpecimenColumns(
+                        uvvisWorkspace.activeSpecimen!.id,
+                        nextX,
+                        nextY,
+                        autoInfer,
+                      )
+                    }
+                    onChangeParams={(nextParams) =>
+                      uvvisWorkspace.updateSpecimenParams(
+                        uvvisWorkspace.activeSpecimen!.id,
+                        nextParams,
+                      )
+                    }
+                    onApplyToAll={
+                      uvvisWorkspace.specimens.length >= 2
+                        ? () =>
+                            uvvisWorkspace.applyParamsToAll(
+                              uvvisWorkspace.activeSpecimen!.id,
+                            )
+                        : undefined
+                    }
+                  />
+                </SidebarSection>
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                <UvVisPlot
+                  series={uvvisPlotSeries}
+                  viewMode={uvvisViewMode}
+                  onChangeViewMode={setUvVisViewMode}
+                  config={uvvisPlotConfig}
+                  onChangeConfig={setUvVisPlotConfig}
+                  activeSampleName={uvvisWorkspace.activeSpecimen.name}
+                />
+
+                <UvVisResultsPanel
+                  sampleName={uvvisWorkspace.activeSpecimen.name}
+                  params={uvvisWorkspace.activeSpecimen.params}
+                  result={uvvisWorkspace.activeSpecimen.result}
+                  parserWarnings={
+                    uvvisWorkspace.activeSpecimen.parsedTable.warnings
+                  }
+                  computeError={uvvisWorkspace.activeSpecimen.computeError}
+                  batchItems={uvvisWorkspace.visibleBatchItems}
+                  batchSummary={uvvisWorkspace.batchSummary}
+                />
+              </div>
+            </div>
+          )
+        ) : !activeSpecimen ? (
           <WelcomeLanding
+            techniqueId="tensile"
             onFilesSelected={(files) => {
               void handleFilesAdded(files);
             }}
@@ -547,17 +808,22 @@ export function App() {
                       <input
                         ref={filePickerRef}
                         type="file"
-                        accept=".csv,.txt,text/csv,text/plain"
+                        accept={SCIENTIFIC_FILE_ACCEPT}
                         className="hidden"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           if (file) {
-                            void file.arrayBuffer().then((buf) => {
+                            void readScientificFile(file).then((result) => {
                               setBrushNotice(null);
                               workspace.replaceSpecimenFile(
                                 activeSpecimen.id,
-                                file.name,
-                                buf,
+                                result.fileName,
+                                result.text,
+                                {
+                                  detectedEncoding: result.detectedEncoding,
+                                  fileSizeBytes: result.fileSizeBytes,
+                                  warnings: result.warnings,
+                                },
                               );
                             });
                           }
@@ -818,7 +1084,7 @@ export function App() {
       <ConfirmDialog
         open={confirmNewSessionOpen}
         title="Iniciar nova sessão?"
-        message={`Você tem ${specimens.length} ${specimens.length === 1 ? 'amostra carregada' : 'amostras carregadas'}. Voltar à tela inicial vai limpar os dados e ajustes desta sessão.`}
+        message={`Você tem ${activeSessionCount} ${activeSessionCount === 1 ? 'amostra carregada' : 'amostras carregadas'}. Voltar à tela inicial vai limpar os dados e ajustes desta sessão.`}
         cancelLabel="Cancelar"
         confirmLabel="Limpar e voltar ao início"
         onCancel={() => setConfirmNewSessionOpen(false)}

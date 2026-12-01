@@ -10,7 +10,9 @@ import {
   detectStructure,
   extractColumnNameAndUnit,
   normalizeUnitCell,
+  splitHeaderCells,
 } from './detect.ts';
+import { isJcampContent, parseJcampFromDecoded } from './jcamp.ts';
 import { parseNumberToken, splitLine } from './tokenize.ts';
 
 /**
@@ -44,9 +46,13 @@ function buildColumns(
   unitsRowIndex: number | null,
 ): ParsedColumn[] {
   const headerCells =
-    headerRowIndex !== null ? splitLine(lines[headerRowIndex], delimiter) : [];
+    headerRowIndex !== null
+      ? splitHeaderCells(lines[headerRowIndex], delimiter, columnCount)
+      : [];
   const unitCells =
-    unitsRowIndex !== null ? splitLine(lines[unitsRowIndex], delimiter) : [];
+    unitsRowIndex !== null
+      ? splitHeaderCells(lines[unitsRowIndex], delimiter, columnCount)
+      : [];
 
   const columns: ParsedColumn[] = [];
   for (let c = 0; c < columnCount; c += 1) {
@@ -107,6 +113,15 @@ export function parseTabularData(
     };
   }
 
+  const hasTabularOverride =
+    options?.delimiter !== undefined ||
+    options?.decimalSeparator !== undefined ||
+    options?.dataStartRowIndex !== undefined;
+
+  if (!hasTabularOverride && isJcampContent(decoded.text, fileName)) {
+    return parseJcampFromDecoded(decoded, fileName).table;
+  }
+
   const structure = detectStructure(lines, {
     delimiter: options?.delimiter,
     decimalSeparator: options?.decimalSeparator,
@@ -150,8 +165,9 @@ export function parseTabularData(
 
   const evaluatedRows: CandidateRow[] = [];
   let lastValidLineIndex = -1;
+  const blockEndLimit = Math.min(lines.length - 1, structure.dataEndRowIndex);
 
-  for (let i = structure.dataStartRowIndex; i < lines.length; i += 1) {
+  for (let i = structure.dataStartRowIndex; i <= blockEndLimit; i += 1) {
     const rawTrimmed = lines[i].trim();
     if (rawTrimmed.length === 0 || isCommentLine(rawTrimmed)) {
       evaluatedRows.push({ lineIndex: i, values: null, rawTrimmed });
@@ -181,6 +197,18 @@ export function parseTabularData(
     } else {
       evaluatedRows.push({ lineIndex: i, values: null, rawTrimmed });
     }
+  }
+
+  const footerStartIndex = Math.max(
+    structure.dataStartRowIndex,
+    blockEndLimit + 1,
+  );
+  for (let i = footerStartIndex; i < lines.length; i += 1) {
+    const rawTrimmed = lines[i].trim();
+    if (rawTrimmed.length === 0) {
+      continue;
+    }
+    evaluatedRows.push({ lineIndex: i, values: null, rawTrimmed });
   }
 
   const rows: number[][] = [];
