@@ -2,11 +2,28 @@ import { scaleLinear } from 'd3-scale';
 import { forwardRef, useId, useRef, useState } from 'react';
 import type { TensileParams, TensileResult } from '../../modules/tensile/index.ts';
 import type { PlotDisplayOptions } from './PlotToolbar.tsx';
+import {
+  DEFAULT_PUBLICATION_PLOT_CONFIG,
+  type CornerPosition,
+  type PublicationPlotConfig,
+} from './types.ts';
+
+export interface PlotSeriesEntry {
+  id: string;
+  name: string;
+  color: string;
+  result: TensileResult;
+  isActive: boolean;
+}
 
 export interface TensilePlotSvgProps {
   result: TensileResult;
   params: TensileParams;
   displayOptions: PlotDisplayOptions;
+  /** Configurações finas de publicação (limites de eixos, legenda, inset, traço e grade). */
+  publicationPlotConfig?: PublicationPlotConfig;
+  /** Lista opcional de curvas visíveis para modo sobreposto (múltiplas réplicas). */
+  series?: readonly PlotSeriesEntry[];
   /** Retorna `[xMin, xMax]` em `mm/mm` no domínio do gráfico exibido. */
   onElasticRangeBrush: (nextRangeMmMm: [number, number]) => void;
   /** Título opcional exibido no topo do gráfico (`""` oculta o título). */
@@ -60,6 +77,22 @@ function formatOffsetSubscript(yieldOffset: number): string {
   return String(pct).replace('.', ',');
 }
 
+function resolveCornerCoords(
+  position: CornerPosition,
+  boxW: number,
+  boxH: number,
+  innerWidth: number,
+  innerHeight: number,
+  pad = 12,
+): { x: number; y: number } {
+  const isRight = position === 'bottom-right' || position === 'top-right';
+  const isBottom = position === 'bottom-right' || position === 'bottom-left';
+  return {
+    x: isRight ? innerWidth - boxW - pad : pad,
+    y: isBottom ? innerHeight - boxH - pad : pad,
+  };
+}
+
 /**
  * Gráfico SVG científico de publicação para curva tensão × deformação,
  * com moldura fechada, ticks internos via `d3-scale`, seleção por arraste (brush),
@@ -72,6 +105,8 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
       result,
       params,
       displayOptions,
+      publicationPlotConfig = DEFAULT_PUBLICATION_PLOT_CONFIG,
+      series,
       onElasticRangeBrush,
       title,
       legendLabel,
@@ -81,7 +116,6 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
     },
     ref,
   ) {
-    const clipId = useId();
     const insetClipId = useId();
     const overlayRef = useRef<SVGRectElement>(null);
     const [dragState, setDragState] = useState<{
@@ -111,10 +145,37 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
     const markerFontSize = 11 * fontScale;
     const legendFontSize = 10.5 * fontScale;
 
+    const defaultCurveLabel = params.smoothing.enabled
+      ? 'Curva suavizada (SG)'
+      : 'Curva experimental';
+    const mainCurveLabel =
+      legendLabel && legendLabel.trim().length > 0
+        ? legendLabel.trim()
+        : defaultCurveLabel;
+
+    const effectiveSeries: readonly PlotSeriesEntry[] =
+      series && series.length > 0
+        ? series
+        : [
+            {
+              id: 'active',
+              name: mainCurveLabel,
+              color: '#0f172a',
+              result,
+              isActive: true,
+            },
+          ];
+
+    const isMultiCurve = effectiveSeries.length >= 2;
+    const activeIsVisible =
+      !series || series.length === 0 || effectiveSeries.some((s) => s.isActive);
+
     const resolvedTitle =
       title !== undefined
         ? title.trim()
-        : (result.processedSeries.name ?? 'Ensaio de Tração');
+        : isMultiCurve
+          ? 'Ensaio de Tração — Comparativo'
+          : (result.processedSeries.name ?? 'Ensaio de Tração');
 
     const margin = {
       top: resolvedTitle.length > 0 ? Math.round(22 + 6 * fontScale) : 16,
@@ -132,11 +193,57 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
     const rawYValues = result.rawSeries.y;
 
     const showBackgroundRaw =
+      !isMultiCurve &&
+      activeIsVisible &&
       displayOptions.showRawCurve &&
       (params.smoothing.enabled || params.toeCorrection);
 
-    const allX = showBackgroundRaw ? [...xScaled, ...rawXScaled] : xScaled;
-    const allY = showBackgroundRaw ? [...yValues, ...rawYValues] : yValues;
+    const showTrueCurve =
+      displayOptions.showTrueCurve &&
+      effectiveSeries.some((s) => s.result.trueSeries.x.length > 0);
+    const showHollomonOverlay =
+      showTrueCurve &&
+      activeIsVisible &&
+      displayOptions.showHollomonFit &&
+      result.hollomonFit !== null;
+
+    const scaledEntries = effectiveSeries.map((entry) => ({
+      ...entry,
+      xScaled: entry.result.processedSeries.x.map((v) => v * factor),
+      yValues: entry.result.processedSeries.y,
+      trueXScaled: showTrueCurve
+        ? entry.result.trueSeries.x.map((v) => v * factor)
+        : [],
+      trueYValues: showTrueCurve ? entry.result.trueSeries.y : [],
+    }));
+
+    const hollomonXScaled =
+      showHollomonOverlay && result.hollomonFit
+        ? result.hollomonFit.predictedTrueCurve.x.map((v) => v * factor)
+        : [];
+    const hollomonYValues =
+      showHollomonOverlay && result.hollomonFit
+        ? result.hollomonFit.predictedTrueCurve.y
+        : [];
+
+    const allX: number[] = [];
+    const allY: number[] = [];
+    for (const entry of scaledEntries) {
+      allX.push(...entry.xScaled);
+      allY.push(...entry.yValues);
+      if (showTrueCurve) {
+        allX.push(...entry.trueXScaled);
+        allY.push(...entry.trueYValues);
+      }
+    }
+    if (showBackgroundRaw) {
+      allX.push(...rawXScaled);
+      allY.push(...rawYValues);
+    }
+    if (showHollomonOverlay) {
+      allX.push(...hollomonXScaled);
+      allY.push(...hollomonYValues);
+    }
 
     const xMin = Math.min(...allX, 0);
     let xMax = Math.max(...allX);
@@ -146,17 +253,53 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
     if (xMax <= xMin) xMax = xMin + 1;
     if (yMax <= yMin) yMax = yMin + 1;
 
-    const xPad = (xMax - xMin) * 0.04;
+    const xPadLeft = (xMax - xMin) * 0.04;
+    const xPadRight = (xMax - xMin) * 0.07;
     const yPadTop = (yMax - yMin) * 0.09;
     const yPadBottom = yMin < 0 ? (yMax - yMin) * 0.04 : 0;
 
+    const autoXMin = xMin - (xMin < 0 ? xPadLeft * 0.5 : 0);
+    const autoXMax =
+      xMax > 0 ? Math.max(xMax * 1.07, xMax + xPadRight) : xMax + xPadRight;
+    const autoYMin = yMin - yPadBottom;
+    const autoYMax = yMax + yPadTop;
+
+    const { axisLimits, legendPosition, insetPosition, lineWidth, showGrid } =
+      publicationPlotConfig;
+
+    const candidateXMin = axisLimits.xMin ?? autoXMin;
+    const candidateXMax = axisLimits.xMax ?? autoXMax;
+    const finalXDomain: [number, number] =
+      Number.isFinite(candidateXMin) &&
+      Number.isFinite(candidateXMax) &&
+      candidateXMin < candidateXMax
+        ? [candidateXMin, candidateXMax]
+        : [autoXMin, autoXMax];
+
+    const candidateYMin = axisLimits.yMin ?? autoYMin;
+    const candidateYMax = axisLimits.yMax ?? autoYMax;
+    const finalYDomain: [number, number] =
+      Number.isFinite(candidateYMin) &&
+      Number.isFinite(candidateYMax) &&
+      candidateYMin < candidateYMax
+        ? [candidateYMin, candidateYMax]
+        : [autoYMin, autoYMax];
+
     const xScale = scaleLinear()
-      .domain([xMin - (xMin < 0 ? xPad * 0.5 : 0), xMax + xPad])
+      .domain(finalXDomain)
       .range([margin.left, margin.left + innerWidth]);
 
     const yScale = scaleLinear()
-      .domain([yMin - yPadBottom, yMax + yPadTop])
+      .domain(finalYDomain)
       .range([margin.top + innerHeight, margin.top]);
+
+    const plotXScale = scaleLinear()
+      .domain(finalXDomain)
+      .range([0, innerWidth]);
+
+    const plotYScale = scaleLinear()
+      .domain(finalYDomain)
+      .range([innerHeight, 0]);
 
     const xTicks = xScale.ticks(7);
     const yTicks = yScale.ticks(6);
@@ -165,15 +308,34 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
     const xSpan = xDomain[1] - xDomain[0];
     const ySpan = yDomain[1] - yDomain[0];
 
-    const processedPath = buildPolylinePath(xScaled, yValues, xScale, yScale);
+    const primaryStrokeWidth = lineWidth;
+    const nonActiveStrokeWidth = Math.max(1.25, lineWidth * 0.85);
+    const secondaryStrokeWidth = Math.max(1.25, lineWidth * 0.8);
+    const hollomonStrokeWidth = Math.max(1.5, lineWidth * 0.95);
+    const elasticFitStrokeWidth = Math.max(1.6, lineWidth * 1.05);
+
     const rawPath = showBackgroundRaw
-      ? buildPolylinePath(rawXScaled, rawYValues, xScale, yScale)
+      ? buildPolylinePath(rawXScaled, rawYValues, plotXScale, plotYScale)
       : '';
+    const hollomonPath = showHollomonOverlay
+      ? buildPolylinePath(hollomonXScaled, hollomonYValues, plotXScale, plotYScale)
+      : '';
+
+    const renderedEntries = [
+      ...scaledEntries.filter((e) => !e.isActive),
+      ...scaledEntries.filter((e) => e.isActive),
+    ].map((entry) => ({
+      ...entry,
+      curvePath: buildPolylinePath(entry.xScaled, entry.yValues, plotXScale, plotYScale),
+      truePath: showTrueCurve
+        ? buildPolylinePath(entry.trueXScaled, entry.trueYValues, plotXScale, plotYScale)
+        : '',
+    }));
 
     const fitMinDisplay = result.elasticFit.range[0] * factor;
     const fitMaxDisplay = result.elasticFit.range[1] * factor;
-    const fitX1 = xScale(fitMinDisplay);
-    const fitX2 = xScale(fitMaxDisplay);
+    const fitX1 = plotXScale(fitMinDisplay);
+    const fitX2 = plotXScale(fitMaxDisplay);
 
     const fitLineY1 =
       result.elasticFit.slope * result.elasticFit.range[0] +
@@ -192,15 +354,20 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
       result.offsetLine.intercept;
 
     const yieldCx =
-      result.yieldStrain !== null ? xScale(result.yieldStrain * factor) : null;
+      result.yieldStrain !== null ? plotXScale(result.yieldStrain * factor) : null;
     const yieldCy =
-      result.yieldStrengthMPa !== null ? yScale(result.yieldStrengthMPa) : null;
-    const utsCx = xScale(result.uniformStrain * factor);
-    const utsCy = yScale(result.utsMPa);
+      result.yieldStrengthMPa !== null ? plotYScale(result.yieldStrengthMPa) : null;
+    const utsCx = plotXScale(result.uniformStrain * factor);
+    const utsCy = plotYScale(result.utsMPa);
 
     const lastIdx = xScaled.length - 1;
-    const fractureCx = lastIdx >= 0 ? xScale(xScaled[lastIdx]) : null;
-    const fractureCy = lastIdx >= 0 ? yScale(yValues[lastIdx]) : null;
+    const fractureCx = lastIdx >= 0 ? plotXScale(xScaled[lastIdx]) : null;
+    const fractureCy = lastIdx >= 0 ? plotYScale(yValues[lastIdx]) : null;
+
+    const trueUtsCx = showTrueCurve
+      ? plotXScale(result.trueUniformStrain * factor)
+      : null;
+    const trueUtsCy = showTrueCurve ? plotYScale(result.trueUtsMPa) : null;
 
     const pointRadius =
       xScaled.length > 300 ? 1.3 : xScaled.length > 120 ? 1.8 : 2.4;
@@ -245,29 +412,148 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
 
     const offsetSubscript = formatOffsetSubscript(params.yieldOffset);
 
-    const defaultCurveLabel = params.smoothing.enabled
-      ? 'Curva suavizada (SG)'
-      : 'Curva experimental';
-    const mainCurveLabel =
-      legendLabel && legendLabel.trim().length > 0
-        ? legendLabel.trim()
-        : defaultCurveLabel;
+    interface LegendEntry {
+      key: string;
+      label: string;
+      color: string;
+      kind: 'line' | 'dot' | 'cross';
+      dashArray?: string;
+      yieldSubscript?: string;
+    }
 
-    const legendItems: { label: string; color: string; dashed?: boolean }[] = [
-      { label: mainCurveLabel, color: '#0f172a' },
-      ...(showBackgroundRaw
-        ? [{ label: 'Curva bruta', color: '#94a3b8' }]
-        : []),
-      { label: 'Ajuste elástico (E)', color: '#2563eb' },
-      ...(displayOptions.showOffsetLine
+    const markerLegendItems: LegendEntry[] = activeIsVisible
+      ? [
+          ...(displayOptions.showOffsetLine &&
+          yieldCx !== null &&
+          yieldCy !== null
+            ? [
+                {
+                  key: 'marker-yield',
+                  label: `Escoamento (\u03C3${offsetSubscript})`,
+                  color: '#dc2626',
+                  kind: 'dot' as const,
+                  yieldSubscript: offsetSubscript,
+                },
+              ]
+            : []),
+          ...(displayOptions.showUtsMarker
+            ? [
+                {
+                  key: 'marker-uts',
+                  label: 'Resistência máxima (UTS)',
+                  color: '#0284c7',
+                  kind: 'dot' as const,
+                },
+              ]
+            : []),
+          ...(displayOptions.showFractureMarker &&
+          fractureCx !== null &&
+          fractureCy !== null
+            ? [
+                {
+                  key: 'marker-fracture',
+                  label: 'Fratura',
+                  color: '#b45309',
+                  kind: 'cross' as const,
+                },
+              ]
+            : []),
+        ]
+      : [];
+
+    const legendItems: LegendEntry[] = [
+      ...(isMultiCurve
         ? [
-            {
-              label: `Reta offset ${offsetSubscript}%`,
-              color: '#dc2626',
-              dashed: true,
-            },
+            ...effectiveSeries.map((entry) => ({
+              key: `series-${entry.id}`,
+              label: entry.name,
+              color: entry.color,
+              kind: 'line' as const,
+            })),
+            ...(showTrueCurve
+              ? [
+                  {
+                    key: 'true-curves',
+                    label: 'Curvas verdadeiras (até UTS)',
+                    color: '#475569',
+                    kind: 'line' as const,
+                    dashArray: '7 3',
+                  },
+                ]
+              : []),
+            ...(showHollomonOverlay && result.hollomonFit
+              ? [
+                  {
+                    key: 'hollomon-active',
+                    label: `Hollomon ativo (n = ${result.hollomonFit.n.toFixed(3).replace('.', ',')})`,
+                    color: '#7c3aed',
+                    kind: 'line' as const,
+                  },
+                ]
+              : []),
           ]
-        : []),
+        : [
+            {
+              key: 'main-curve',
+              label:
+                legendLabel && legendLabel.trim().length > 0
+                  ? legendLabel.trim()
+                  : series && series.length > 0
+                    ? effectiveSeries[0].name
+                    : mainCurveLabel,
+              color: effectiveSeries[0].color,
+              kind: 'line' as const,
+            },
+            ...(showBackgroundRaw
+              ? [
+                  {
+                    key: 'raw-curve',
+                    label: 'Curva bruta',
+                    color: '#94a3b8',
+                    kind: 'line' as const,
+                  },
+                ]
+              : []),
+            {
+              key: 'elastic-fit',
+              label: 'Ajuste elástico (E)',
+              color: '#2563eb',
+              kind: 'line' as const,
+            },
+            ...(displayOptions.showOffsetLine
+              ? [
+                  {
+                    key: 'offset-line',
+                    label: `Reta offset ${offsetSubscript}%`,
+                    color: '#dc2626',
+                    kind: 'line' as const,
+                    dashArray: '4 3',
+                  },
+                ]
+              : []),
+            ...(showTrueCurve
+              ? [
+                  {
+                    key: 'true-curve',
+                    label: 'Curva verdadeira (até UTS)',
+                    color: '#0f766e',
+                    kind: 'line' as const,
+                    dashArray: '7 3',
+                  },
+                ]
+              : []),
+            ...(showHollomonOverlay && result.hollomonFit
+              ? [
+                  {
+                    key: 'hollomon-fit',
+                    label: `Hollomon (n = ${result.hollomonFit.n.toFixed(3).replace('.', ',')})`,
+                    color: '#7c3aed',
+                    kind: 'line' as const,
+                  },
+                ]
+              : []),
+          ]),
+      ...markerLegendItems,
     ];
 
     const maxLegendChars = Math.max(...legendItems.map((i) => i.label.length), 14);
@@ -278,16 +564,20 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
     );
     const legendHeight = 12 + legendItems.length * legendRowHeight;
 
-    // Evita colisão entre legenda e o inset no canto inferior direito
-    const legendAtTopLeft =
-      displayOptions.showElasticInset &&
-      displayOptions.insetPosition === 'bottom-right';
-    const legendX = legendAtTopLeft
-      ? margin.left + 10
-      : margin.left + innerWidth - legendWidth - 10;
-    const legendY = legendAtTopLeft
-      ? margin.top + 10
-      : margin.top + innerHeight - legendHeight - 10;
+    const overlayPad = 12;
+    const legendRelCoords =
+      legendPosition !== 'hidden'
+        ? resolveCornerCoords(
+            legendPosition,
+            legendWidth,
+            legendHeight,
+            innerWidth,
+            innerHeight,
+            overlayPad,
+          )
+        : null;
+    const legendX = legendRelCoords ? margin.left + legendRelCoords.x : 0;
+    const legendY = legendRelCoords ? margin.top + legendRelCoords.y : 0;
 
     // Configuração do Inset (Zoom da região elástica)
     const insetBoxW = Math.round(innerWidth * 0.37);
@@ -301,14 +591,29 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
     const insetPlotW = insetBoxW - insetPad.left - insetPad.right;
     const insetPlotH = insetBoxH - insetPad.top - insetPad.bottom;
 
-    const insetBoxX =
-      displayOptions.insetPosition === 'top-left'
-        ? margin.left + 12
-        : margin.left + innerWidth - insetBoxW - 12;
-    const insetBoxY =
-      displayOptions.insetPosition === 'bottom-right'
-        ? margin.top + innerHeight - insetBoxH - 12
-        : margin.top + 12;
+    const insetBaseRel = resolveCornerCoords(
+      insetPosition,
+      insetBoxW,
+      insetBoxH,
+      innerWidth,
+      innerHeight,
+      overlayPad,
+    );
+    let insetRelY = insetBaseRel.y;
+    if (legendRelCoords && insetPosition === legendPosition) {
+      if (insetPosition === 'bottom-right' || insetPosition === 'bottom-left') {
+        insetRelY = legendRelCoords.y - insetBoxH - 10;
+      } else {
+        insetRelY = legendRelCoords.y + legendHeight + 10;
+      }
+      insetRelY = Math.max(
+        overlayPad,
+        Math.min(innerHeight - insetBoxH - overlayPad, insetRelY),
+      );
+    }
+
+    const insetBoxX = margin.left + insetBaseRel.x;
+    const insetBoxY = margin.top + insetRelY;
 
     const insetInnerX = insetBoxX + insetPad.left;
     const insetInnerY = insetBoxY + insetPad.top;
@@ -372,10 +677,13 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
         ? insetYScale(result.yieldStrengthMPa)
         : null;
 
-    const fractureLabelOnLeft =
-      fractureCx !== null && fractureCx > margin.left + innerWidth - 62;
-    const fractureLabelBelow =
-      fractureCy !== null && fractureCy < margin.top + 22;
+    const labelHaloProps = {
+      stroke: '#ffffff',
+      strokeWidth: 3.5,
+      paintOrder: 'stroke' as const,
+      strokeLinejoin: 'round' as const,
+      style: { fontFamily: FONT_FAMILY, paintOrder: 'stroke' as const },
+    };
 
     return (
       <svg
@@ -395,13 +703,8 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
         }}
       >
         <defs>
-          <clipPath id={clipId}>
-            <rect
-              x={margin.left}
-              y={margin.top}
-              width={innerWidth}
-              height={innerHeight}
-            />
+          <clipPath id="plotmat-plot-area-clip">
+            <rect x={0} y={0} width={innerWidth} height={innerHeight} />
           </clipPath>
           <clipPath id={insetClipId}>
             <rect
@@ -437,196 +740,267 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
           </text>
         )}
 
-        {/* Grade sutil */}
-        {displayOptions.showGrid && (
-          <g clipPath={`url(#${clipId})`}>
-            {xTicks.map((tick) => {
-              const px = xScale(tick);
-              return (
-                <line
-                  key={`gx-${tick}`}
-                  x1={px}
-                  y1={margin.top}
-                  x2={px}
-                  y2={margin.top + innerHeight}
-                  stroke="#e2e8f0"
-                  strokeWidth={0.75}
-                />
-              );
-            })}
-            {yTicks.map((tick) => {
-              const py = yScale(tick);
-              return (
-                <line
-                  key={`gy-${tick}`}
-                  x1={margin.left}
-                  y1={py}
-                  x2={margin.left + innerWidth}
-                  y2={py}
-                  stroke="#e2e8f0"
-                  strokeWidth={0.75}
-                />
-              );
-            })}
-          </g>
-        )}
+        {/* Camadas internas da área de plotagem rigorosamente recortadas (compatível com svg2pdf.js) */}
+        <g
+          transform={`translate(${margin.left}, ${margin.top})`}
+          clipPath="url(#plotmat-plot-area-clip)"
+        >
+          {/* Grade sutil */}
+          {showGrid && (
+            <g>
+              {xTicks.map((tick) => {
+                const px = plotXScale(tick);
+                return (
+                  <line
+                    key={`gx-${tick}`}
+                    x1={px}
+                    y1={0}
+                    x2={px}
+                    y2={innerHeight}
+                    stroke="#e2e8f0"
+                    strokeWidth={0.75}
+                  />
+                );
+              })}
+              {yTicks.map((tick) => {
+                const py = plotYScale(tick);
+                return (
+                  <line
+                    key={`gy-${tick}`}
+                    x1={0}
+                    y1={py}
+                    x2={innerWidth}
+                    y2={py}
+                    stroke="#e2e8f0"
+                    strokeWidth={0.75}
+                  />
+                );
+              })}
+            </g>
+          )}
 
-        {/* Camadas plotadas recortadas na caixa interna */}
-        <g clipPath={`url(#${clipId})`}>
-          {/* Faixa sombreada do trecho elástico */}
-          <rect
-            x={Math.min(fitX1, fitX2)}
-            y={margin.top}
-            width={Math.max(1.5, Math.abs(fitX2 - fitX1))}
-            height={innerHeight}
-            fill="#2563eb"
-            fillOpacity={0.08}
-          />
-          <line
-            x1={fitX1}
-            y1={margin.top}
-            x2={fitX1}
-            y2={margin.top + innerHeight}
-            stroke="#2563eb"
-            strokeOpacity={0.35}
-            strokeWidth={1}
-            strokeDasharray="3 3"
-          />
-          <line
-            x1={fitX2}
-            y1={margin.top}
-            x2={fitX2}
-            y2={margin.top + innerHeight}
-            stroke="#2563eb"
-            strokeOpacity={0.35}
-            strokeWidth={1}
-            strokeDasharray="3 3"
-          />
+          {/* Faixa sombreada do trecho elástico da amostra ativa */}
+          {activeIsVisible && (
+            <>
+              <rect
+                x={Math.min(fitX1, fitX2)}
+                y={0}
+                width={Math.max(1.5, Math.abs(fitX2 - fitX1))}
+                height={innerHeight}
+                fill="#2563eb"
+                fillOpacity={0.08}
+              />
+              <line
+                x1={fitX1}
+                y1={0}
+                x2={fitX1}
+                y2={innerHeight}
+                stroke="#2563eb"
+                strokeOpacity={0.35}
+                strokeWidth={1}
+                strokeDasharray="3 3"
+              />
+              <line
+                x1={fitX2}
+                y1={0}
+                x2={fitX2}
+                y2={innerHeight}
+                stroke="#2563eb"
+                strokeOpacity={0.35}
+                strokeWidth={1}
+                strokeDasharray="3 3"
+              />
+            </>
+          )}
 
-          {/* Curva bruta ao fundo */}
+          {/* Curva bruta ao fundo (modo curva única) */}
           {showBackgroundRaw && rawPath.length > 0 && (
             <path
               d={rawPath}
               fill="none"
               stroke="#94a3b8"
-              strokeWidth={1.3}
+              strokeWidth={Math.max(1.1, lineWidth * 0.65)}
               strokeOpacity={0.85}
             />
           )}
 
-          {/* Pontos experimentais discretos sobre dados originais */}
+          {/* Pontos experimentais discretos */}
           {displayOptions.showDataPoints &&
-            xScaled.map((xv, idx) => {
-              const yv = rawYValues[idx] ?? yValues[idx];
-              const cx = xScale(xv);
-              const cy = yScale(yv);
-              if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
-              return (
-                <circle
-                  key={`pt-${idx}`}
-                  cx={cx}
-                  cy={cy}
-                  r={pointRadius}
-                  fill="#475569"
-                  fillOpacity={0.65}
-                />
-              );
-            })}
+            renderedEntries.map((entry) =>
+              entry.xScaled.map((xv, idx) => {
+                const yv =
+                  !isMultiCurve && rawYValues[idx] !== undefined
+                    ? rawYValues[idx]
+                    : entry.yValues[idx];
+                const cx = plotXScale(xv);
+                const cy = plotYScale(yv);
+                if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+                return (
+                  <circle
+                    key={`pt-${entry.id}-${idx}`}
+                    cx={cx}
+                    cy={cy}
+                    r={pointRadius}
+                    fill={isMultiCurve ? entry.color : '#475569'}
+                    fillOpacity={isMultiCurve ? 0.55 : 0.65}
+                  />
+                );
+              }),
+            )}
 
-          {/* Curva processada principal */}
-          {processedPath.length > 0 && (
+          {/* Curvas processadas (não-ativas primeiro, ativa por cima) */}
+          {renderedEntries.map((entry) =>
+            entry.curvePath.length > 0 ? (
+              <path
+                key={`curve-${entry.id}`}
+                d={entry.curvePath}
+                fill="none"
+                stroke={entry.color}
+                strokeWidth={
+                  isMultiCurve && !entry.isActive
+                    ? nonActiveStrokeWidth
+                    : primaryStrokeWidth
+                }
+                strokeOpacity={isMultiCurve && !entry.isActive ? 0.85 : 1}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            ) : null,
+          )}
+
+          {/* Curvas tensão-deformação verdadeiras até o início da estricção (UTS) */}
+          {showTrueCurve &&
+            renderedEntries.map((entry) =>
+              entry.truePath.length > 0 ? (
+                <path
+                  key={`true-${entry.id}`}
+                  d={entry.truePath}
+                  fill="none"
+                  stroke={isMultiCurve ? entry.color : '#0f766e'}
+                  strokeWidth={secondaryStrokeWidth}
+                  strokeOpacity={isMultiCurve && !entry.isActive ? 0.8 : 1}
+                  strokeDasharray="8 4"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              ) : null,
+            )}
+
+          {/* Curva predita de Hollomon sobre o trecho plástico uniforme (amostra ativa) */}
+          {showHollomonOverlay && hollomonPath.length > 0 && (
             <path
-              d={processedPath}
+              d={hollomonPath}
               fill="none"
-              stroke="#0f172a"
-              strokeWidth={2}
+              stroke="#7c3aed"
+              strokeWidth={hollomonStrokeWidth}
               strokeLinejoin="round"
               strokeLinecap="round"
             />
           )}
 
-          {/* Reta de ajuste elástico */}
-          <line
-            x1={xScale(fitMinDisplay)}
-            y1={yScale(fitLineY1)}
-            x2={xScale(fitMaxDisplay)}
-            y2={yScale(fitLineY2)}
-            stroke="#2563eb"
-            strokeWidth={2.4}
-          />
+          {/* Marcador discreto no ponto final da curva verdadeira da amostra ativa (UTS verd.) */}
+          {showTrueCurve &&
+            activeIsVisible &&
+            trueUtsCx !== null &&
+            trueUtsCy !== null && (
+              <g>
+                <circle
+                  cx={trueUtsCx}
+                  cy={trueUtsCy}
+                  r={3.8}
+                  fill="#0f766e"
+                  stroke="#ffffff"
+                  strokeWidth={1.4}
+                />
+                <text
+                  x={Math.min(trueUtsCx + 7, innerWidth - 58)}
+                  y={Math.max(trueUtsCy - 10, 14)}
+                  fill="#115e59"
+                  fontSize={markerFontSize}
+                  fontWeight={600}
+                  {...labelHaloProps}
+                >
+                  UTS verd.
+                </text>
+              </g>
+            )}
 
-          {/* Reta auxiliar tracejada do offset */}
-          {displayOptions.showOffsetLine && (
+          {/* Reta de ajuste elástico (amostra ativa) */}
+          {activeIsVisible && (
             <line
-              x1={xScale(offsetStartDisplay)}
-              y1={yScale(offsetStartY)}
-              x2={xScale(offsetEndDisplay)}
-              y2={yScale(offsetEndY)}
+              x1={plotXScale(fitMinDisplay)}
+              y1={plotYScale(fitLineY1)}
+              x2={plotXScale(fitMaxDisplay)}
+              y2={plotYScale(fitLineY2)}
+              stroke="#2563eb"
+              strokeWidth={elasticFitStrokeWidth}
+            />
+          )}
+
+          {/* Reta auxiliar tracejada do offset (amostra ativa) */}
+          {activeIsVisible && displayOptions.showOffsetLine && (
+            <line
+              x1={plotXScale(offsetStartDisplay)}
+              y1={plotYScale(offsetStartY)}
+              x2={plotXScale(offsetEndDisplay)}
+              y2={plotYScale(offsetEndY)}
               stroke="#dc2626"
-              strokeWidth={1.6}
+              strokeWidth={secondaryStrokeWidth}
               strokeDasharray="6 4"
             />
           )}
 
-          {/* Marcador do ponto de escoamento com subscrito real */}
-          {displayOptions.showOffsetLine && yieldCx !== null && yieldCy !== null && (
-            <g>
+          {/* Marcador do ponto de escoamento (amostra ativa) */}
+          {activeIsVisible &&
+            displayOptions.showOffsetLine &&
+            yieldCx !== null &&
+            yieldCy !== null && (
               <circle
                 cx={yieldCx}
                 cy={yieldCy}
-                r={4.2}
+                r={4.5}
                 fill="#dc2626"
                 stroke="#ffffff"
-                strokeWidth={1.5}
+                strokeWidth={2}
               />
-              <text
-                x={yieldCx + 7}
-                y={yieldCy - 7}
-                fill="#991b1b"
-                fontSize={markerFontSize}
-                fontWeight={600}
-                style={{ fontFamily: FONT_FAMILY }}
-              >
-                σ
-                <tspan
-                  dy={Math.round(3 * fontScale)}
-                  fontSize={markerFontSize * 0.76}
-                >
-                  {offsetSubscript}
-                </tspan>
-              </text>
-            </g>
+            )}
+
+          {/* Marcador discreto no UTS (amostra ativa) */}
+          {activeIsVisible && displayOptions.showUtsMarker && (
+            <circle
+              cx={utsCx}
+              cy={utsCy}
+              r={4.5}
+              fill="#0284c7"
+              stroke="#ffffff"
+              strokeWidth={2}
+            />
           )}
 
-          {/* Marcador discreto no UTS */}
-          {displayOptions.showUtsMarker && (
-            <g>
-              <circle
-                cx={utsCx}
-                cy={utsCy}
-                r={4.2}
-                fill="#0284c7"
-                stroke="#ffffff"
-                strokeWidth={1.5}
-              />
-              <text
-                x={Math.min(utsCx + 7, margin.left + innerWidth - 40)}
-                y={Math.max(utsCy - 8, margin.top + 16)}
-                fill="#075985"
-                fontSize={markerFontSize}
-                fontWeight={600}
-                style={{ fontFamily: FONT_FAMILY }}
-              >
-                UTS
-              </text>
-            </g>
-          )}
-
-          {/* Marcador discreto de fratura (×) */}
-          {displayOptions.showFractureMarker &&
+          {/* Marcador discreto de fratura (×) da amostra ativa */}
+          {activeIsVisible &&
+            displayOptions.showFractureMarker &&
             fractureCx !== null &&
             fractureCy !== null && (
               <g>
+                <line
+                  x1={fractureCx - 4}
+                  y1={fractureCy - 4}
+                  x2={fractureCx + 4}
+                  y2={fractureCy + 4}
+                  stroke="#ffffff"
+                  strokeWidth={4.5}
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={fractureCx - 4}
+                  y1={fractureCy + 4}
+                  x2={fractureCx + 4}
+                  y2={fractureCy - 4}
+                  stroke="#ffffff"
+                  strokeWidth={4.5}
+                  strokeLinecap="round"
+                />
                 <line
                   x1={fractureCx - 4}
                   y1={fractureCy - 4}
@@ -645,17 +1019,6 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
                   strokeWidth={2}
                   strokeLinecap="round"
                 />
-                <text
-                  x={fractureLabelOnLeft ? fractureCx - 7 : fractureCx + 7}
-                  y={fractureLabelBelow ? fractureCy + 14 : fractureCy - 7}
-                  textAnchor={fractureLabelOnLeft ? 'end' : 'start'}
-                  fill="#92400e"
-                  fontSize={markerFontSize}
-                  fontWeight={600}
-                  style={{ fontFamily: FONT_FAMILY }}
-                >
-                  Fratura
-                </text>
               </g>
             )}
 
@@ -663,8 +1026,8 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
           {dragState && (
             <rect
               data-export-ignore="true"
-              x={Math.min(dragState.startSvgX, dragState.currentSvgX)}
-              y={margin.top}
+              x={Math.min(dragState.startSvgX, dragState.currentSvgX) - margin.left}
+              y={0}
               width={Math.abs(dragState.currentSvgX - dragState.startSvgX)}
               height={innerHeight}
               fill="#2563eb"
@@ -676,7 +1039,10 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
         </g>
 
         {/* Zoom da região elástica (Inset) */}
-        {displayOptions.showElasticInset && insetPlotW > 40 && insetPlotH > 40 && (
+        {activeIsVisible &&
+          displayOptions.showElasticInset &&
+          insetPlotW > 40 &&
+          insetPlotH > 40 && (
           <g>
             <rect
               x={insetBoxX}
@@ -735,7 +1101,9 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
                 <path
                   d={insetCurvePath}
                   fill="none"
-                  stroke="#0f172a"
+                  stroke={
+                    effectiveSeries.find((s) => s.isActive)?.color ?? '#0f172a'
+                  }
                   strokeWidth={1.6}
                   strokeLinejoin="round"
                 />
@@ -765,29 +1133,14 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
               {displayOptions.showOffsetLine &&
                 insetYieldCx !== null &&
                 insetYieldCy !== null && (
-                  <g>
-                    <circle
-                      cx={insetYieldCx}
-                      cy={insetYieldCy}
-                      r={3.3}
-                      fill="#dc2626"
-                      stroke="#ffffff"
-                      strokeWidth={1.2}
-                    />
-                    <text
-                      x={Math.min(insetYieldCx + 5, insetInnerX + insetPlotW - 22)}
-                      y={Math.max(insetYieldCy - 5, insetInnerY + 11)}
-                      fill="#991b1b"
-                      fontSize={insetTickFont + 0.8}
-                      fontWeight={600}
-                      style={{ fontFamily: FONT_FAMILY }}
-                    >
-                      σ
-                      <tspan dy={2.5} fontSize={(insetTickFont + 0.8) * 0.75}>
-                        {offsetSubscript}
-                      </tspan>
-                    </text>
-                  </g>
+                  <circle
+                    cx={insetYieldCx}
+                    cy={insetYieldCy}
+                    r={3.5}
+                    fill="#dc2626"
+                    stroke="#ffffff"
+                    strokeWidth={1.6}
+                  />
                 )}
             </g>
 
@@ -873,45 +1226,96 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
         )}
 
         {/* Legenda embutida */}
-        <g>
-          <rect
-            x={legendX}
-            y={legendY}
-            width={legendWidth}
-            height={legendHeight}
-            rx={3}
-            fill="#ffffff"
-            fillOpacity={0.94}
-            stroke="#cbd5e1"
-            strokeWidth={0.8}
-          />
-          {legendItems.map((item, idx) => {
-            const rowY =
-              legendY + Math.round(legendRowHeight * 0.78) + idx * legendRowHeight;
-            return (
-              <g key={item.label}>
-                <line
-                  x1={legendX + 8}
-                  y1={rowY - Math.round(3.5 * fontScale)}
-                  x2={legendX + 26}
-                  y2={rowY - Math.round(3.5 * fontScale)}
-                  stroke={item.color}
-                  strokeWidth={2}
-                  strokeDasharray={item.dashed ? '4 3' : undefined}
-                />
-                <text
-                  x={legendX + 32}
-                  y={rowY}
-                  fill="#1e293b"
-                  fontSize={legendFontSize}
-                  style={{ fontFamily: FONT_FAMILY }}
-                >
-                  {item.label}
-                </text>
-              </g>
-            );
-          })}
-        </g>
+        {legendPosition !== 'hidden' && (
+          <g>
+            <rect
+              x={legendX}
+              y={legendY}
+              width={legendWidth}
+              height={legendHeight}
+              rx={3}
+              fill="#ffffff"
+              fillOpacity={0.94}
+              stroke="#cbd5e1"
+              strokeWidth={0.8}
+            />
+            {legendItems.map((item, idx) => {
+              const rowY =
+                legendY + Math.round(legendRowHeight * 0.78) + idx * legendRowHeight;
+              const swatchY = rowY - Math.round(3.5 * fontScale);
+              const swatchCenterX = legendX + 17;
+              return (
+                <g key={item.key}>
+                  {item.kind === 'line' && (
+                    <line
+                      x1={legendX + 8}
+                      y1={swatchY}
+                      x2={legendX + 26}
+                      y2={swatchY}
+                      stroke={item.color}
+                      strokeWidth={2}
+                      strokeDasharray={item.dashArray}
+                    />
+                  )}
+                  {item.kind === 'dot' && (
+                    <circle
+                      cx={swatchCenterX}
+                      cy={swatchY}
+                      r={3.8}
+                      fill={item.color}
+                      stroke="#ffffff"
+                      strokeWidth={1.2}
+                    />
+                  )}
+                  {item.kind === 'cross' && (
+                    <g>
+                      <line
+                        x1={swatchCenterX - 3.5}
+                        y1={swatchY - 3.5}
+                        x2={swatchCenterX + 3.5}
+                        y2={swatchY + 3.5}
+                        stroke={item.color}
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={swatchCenterX - 3.5}
+                        y1={swatchY + 3.5}
+                        x2={swatchCenterX + 3.5}
+                        y2={swatchY - 3.5}
+                        stroke={item.color}
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  )}
+                  <text
+                    x={legendX + 32}
+                    y={rowY}
+                    fill="#1e293b"
+                    fontSize={legendFontSize}
+                    style={{ fontFamily: FONT_FAMILY }}
+                  >
+                    {item.yieldSubscript !== undefined ? (
+                      <>
+                        {'Escoamento (\u03C3'}
+                        <tspan
+                          dy={2.5}
+                          fontSize={legendFontSize * 0.78}
+                        >
+                          {item.yieldSubscript}
+                        </tspan>
+                        <tspan dy={-2.5}>)</tspan>
+                      </>
+                    ) : (
+                      item.label
+                    )}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
 
         {/* Moldura fechada de 4 lados */}
         <rect
@@ -1005,7 +1409,9 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
           fontWeight={600}
           style={{ fontFamily: FONT_FAMILY }}
         >
-          Deformação de Engenharia ({displayOptions.strainUnit})
+          {showTrueCurve
+            ? `Deformação (${displayOptions.strainUnit})`
+            : `Deformação de Engenharia (${displayOptions.strainUnit})`}
         </text>
         <text
           x={Math.round(14 + 4 * fontScale)}
@@ -1017,7 +1423,7 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
           transform={`rotate(-90 ${Math.round(14 + 4 * fontScale)} ${margin.top + innerHeight / 2})`}
           style={{ fontFamily: FONT_FAMILY }}
         >
-          Tensão de Engenharia (MPa)
+          {showTrueCurve ? 'Tensão (MPa)' : 'Tensão de Engenharia (MPa)'}
         </text>
 
         {/* Camada transparente de captura do brush horizontal (ignorada na exportação) */}

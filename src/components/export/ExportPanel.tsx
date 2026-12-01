@@ -1,19 +1,40 @@
-import { Download, FileCode2, FileImage, FileSpreadsheet, FileText } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  FileCode2,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+} from 'lucide-react';
 import { useState, type RefObject } from 'react';
 import {
+  buildLatexTable,
+  buildTsvTable,
   computePixelDimensions,
+  exportBatchResultsJsonFile,
   exportPdfFile,
   exportPngFile,
   exportProcessedDataCsvFile,
+  exportReplicatesSummaryCsvFile,
   exportResultsJsonFile,
   exportResultsSummaryCsvFile,
   exportSvgFile,
   sanitizeFileNameBase,
+  type BatchSpecimenExportItem,
   type CsvLocale,
   type ExportDpi,
   type ExportMeta,
 } from '../../core/export/index.ts';
-import type { TensileParams, TensileResult } from '../../modules/tensile/index.ts';
+import { useCopyFeedback } from '../../hooks/useCopyFeedback.ts';
+import {
+  buildReplicatesTensileTableData,
+  buildSingleTensileTableData,
+  type TensileParams,
+  type TensileResult,
+} from '../../modules/tensile/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 
 export type DimensionPresetId =
@@ -60,6 +81,7 @@ export interface ExportPanelProps {
   result: TensileResult;
   params: TensileParams;
   meta: ExportMeta;
+  batchSpecimens?: readonly BatchSpecimenExportItem[];
   config: PublicationPlotConfig;
   onChangeConfig: (next: PublicationPlotConfig) => void;
 }
@@ -76,10 +98,16 @@ export function ExportPanel({
   result,
   params,
   meta,
+  batchSpecimens,
   config,
   onChangeConfig,
 }: ExportPanelProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState<'replicates' | 'single'>('replicates');
+  const [showLatexPreview, setShowLatexPreview] = useState(false);
+  const { copiedKey, copyWithKey } = useCopyFeedback<'table-latex' | 'table-tsv'>(
+    2000,
+  );
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -218,6 +246,57 @@ export function ExportPanel({
         `${baseName}_relatorio.json`,
       );
       showSuccess('Relatório completo JSON salvo.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const hasBatch = Boolean(batchSpecimens && batchSpecimens.length >= 2);
+  const includedBatchCount = batchSpecimens
+    ? batchSpecimens.filter((s) => s.includeInStats).length
+    : 0;
+  const canUseReplicatesTable = includedBatchCount >= 2;
+  const effectiveTableScope =
+    canUseReplicatesTable && tableScope === 'replicates'
+      ? 'replicates'
+      : 'single';
+
+  const articleTableData =
+    effectiveTableScope === 'replicates' && batchSpecimens
+      ? buildReplicatesTensileTableData(batchSpecimens)
+      : buildSingleTensileTableData(meta.sampleName || meta.fileName, result, {
+          yieldOffset: params.yieldOffset,
+          smoothingEnabled: params.smoothing.enabled,
+        });
+
+  const articleLatexCode = buildLatexTable(articleTableData);
+  const articleTsvCode = buildTsvTable(articleTableData);
+
+  const handleExportReplicatesCsv = () => {
+    if (!batchSpecimens || batchSpecimens.length < 2) return;
+    try {
+      exportReplicatesSummaryCsvFile(batchSpecimens, {
+        locale: config.csvLocale,
+        fileName: 'plotmat_comparativo_estatistica.csv',
+      });
+      showSuccess(
+        `Comparativo e estatística de ${batchSpecimens.length} amostras exportados (${config.csvLocale}).`,
+      );
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleExportBatchJson = () => {
+    if (!batchSpecimens || batchSpecimens.length < 2) return;
+    try {
+      exportBatchResultsJsonFile(
+        batchSpecimens,
+        'plotmat_relatorio_lote.json',
+      );
+      showSuccess(
+        `Relatório consolidado JSON do lote (${batchSpecimens.length} amostras) salvo.`,
+      );
     } catch (err) {
       showError(err);
     }
@@ -426,7 +505,7 @@ export function ExportPanel({
 
         <div className="space-y-2">
           <span className="block text-[13px] font-semibold text-slate-600 dark:text-slate-300">
-            Dados e Resultados
+            {hasBatch ? 'Dados e Resultados (amostra ativa)' : 'Dados e Resultados'}
           </span>
           <div className="flex flex-wrap gap-2">
             <button
@@ -457,6 +536,136 @@ export function ExportPanel({
             </button>
           </div>
         </div>
+      </div>
+
+      {hasBatch && batchSpecimens && (
+        <div className="space-y-2 border-t border-slate-200/80 pt-3.5 dark:border-slate-800">
+          <span className="block text-[13px] font-semibold text-slate-600 dark:text-slate-300">
+            Lote & Estatística Comparativa ({batchSpecimens.length} amostras)
+          </span>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleExportReplicatesCsv}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50/70 px-3.5 py-2 text-sm leading-snug font-medium text-emerald-900 transition-colors hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-900/50"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+              Comparativo + Estatística (CSV)
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportBatchJson}
+              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50/70 px-3.5 py-2 text-sm leading-snug font-medium text-indigo-900 transition-colors hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200 dark:hover:bg-indigo-900/50"
+            >
+              <FileCode2 className="h-4 w-4 text-indigo-700 dark:text-indigo-400" aria-hidden="true" />
+              Relatório do lote (JSON)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Tabela pronta para Artigo / TCC */}
+      <div className="space-y-3 border-t border-slate-200/80 pt-3.5 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[13px] font-semibold text-slate-700 dark:text-slate-200">
+            Tabela pronta para Artigo / TCC
+          </span>
+          {canUseReplicatesTable && (
+            <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-[#1A2234]">
+              <button
+                type="button"
+                onClick={() => setTableScope('replicates')}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  effectiveTableScope === 'replicates'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-slate-100'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                }`}
+              >
+                Resumo estatístico do lote
+              </button>
+              <button
+                type="button"
+                onClick={() => setTableScope('single')}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  effectiveTableScope === 'single'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-slate-100'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                }`}
+              >
+                Amostra ativa
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void copyWithKey('table-latex', articleLatexCode)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm leading-snug font-medium text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:hover:bg-slate-800"
+          >
+            {copiedKey === 'table-latex' ? (
+              <>
+                <Check
+                  className="h-4 w-4 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <span className="text-emerald-700 dark:text-emerald-300">
+                  Copiado!
+                </span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4 text-slate-600 dark:text-slate-300" aria-hidden="true" />
+                <span>Copiar LaTeX (booktabs)</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void copyWithKey('table-tsv', articleTsvCode)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm leading-snug font-medium text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:hover:bg-slate-800"
+          >
+            {copiedKey === 'table-tsv' ? (
+              <>
+                <Check
+                  className="h-4 w-4 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <span className="text-emerald-700 dark:text-emerald-300">
+                  Copiado!
+                </span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4 text-slate-600 dark:text-slate-300" aria-hidden="true" />
+                <span>Copiar Word / Excel (TSV)</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={showLatexPreview}
+            onClick={() => setShowLatexPreview((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            {showLatexPreview ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Visualizar código LaTeX</span>
+          </button>
+        </div>
+
+        {showLatexPreview && (
+          <pre className="overflow-x-auto rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-800 dark:border-slate-800 dark:bg-[#0B0F19] dark:text-slate-200">
+            <code>{articleLatexCode}</code>
+          </pre>
+        )}
       </div>
 
       {feedback && (

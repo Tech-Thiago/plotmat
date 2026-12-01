@@ -351,3 +351,217 @@ describe('modules/tensile — validação numérica científica', () => {
     );
   });
 });
+
+describe('modules/tensile — Bloco 2 (Física Avançada)', () => {
+  it('recupera exatamente K = 800 MPa e n = 0,22 de Hollomon (erro relativo < 1e-5, R² > 0,999999)', () => {
+    const E = 200_000; // MPa (200 GPa)
+    const sigmaElasticLimit = 250; // MPa
+    const epsElasticLimit = sigmaElasticLimit / E; // 0.00125
+    const K = 800; // MPa
+    const n = 0.22;
+    const trueUniformTarget = 0.22;
+
+    const strains: number[] = [];
+    const stresses: number[] = [];
+
+    // Trecho elástico: 0 .. 0.00125 mm/mm
+    for (let i = 0; i <= 10; i += 1) {
+      const eps = (i / 10) * epsElasticLimit;
+      strains.push(eps);
+      stresses.push(E * eps);
+    }
+
+    // Trecho plástico uniforme seguindo exatamente sigma_v = K * eps_v^n até eps_v = 0,22
+    const plasticPoints = 80;
+    const epsVStart = 0.0055;
+    for (let i = 0; i < plasticPoints; i += 1) {
+      const epsV =
+        epsVStart + (i / (plasticPoints - 1)) * (trueUniformTarget - epsVStart);
+      const sigmaV = K * Math.pow(epsV, n);
+      const epsEng = Math.exp(epsV) - 1;
+      const sigmaEng = sigmaV / (1 + epsEng);
+      strains.push(epsEng);
+      stresses.push(sigmaEng);
+    }
+
+    const result = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+        sampleName: 'Hollomon Sintético',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, epsElasticLimit],
+      },
+    );
+
+    expect(result.hollomonFit).not.toBeNull();
+    const fit = result.hollomonFit!;
+    expect(Math.abs(fit.kMPa - K) / K).toBeLessThan(1e-5);
+    expect(Math.abs(fit.n - n) / n).toBeLessThan(1e-5);
+    expect(fit.r2).toBeGreaterThan(0.999999);
+    expect(fit.pointCount).toBe(plasticPoints);
+    expect(fit.predictedTrueCurve.x.length).toBeGreaterThanOrEqual(50);
+    expect(result.trueUniformStrain).toBeCloseTo(trueUniformTarget, 6);
+  });
+
+  it('valida Módulo de Resiliência (U_r) contra sigma_0.2² / (2E) no caso bilinear (erro relativo < 1e-6)', () => {
+    const E = 200_000; // MPa
+    const sigmaP = 400; // MPa
+    const epsP = sigmaP / E; // 0.002
+    const Et = 5_000; // MPa
+
+    const strains: number[] = [];
+    for (let i = 0; i <= 20; i += 1) {
+      strains.push(Number((i * 0.0002).toFixed(6)));
+    }
+    for (let i = 5; i <= 50; i += 1) {
+      strains.push(Number((i * 0.001).toFixed(6)));
+    }
+    const stresses = strains.map((eps) =>
+      eps <= epsP ? E * eps : sigmaP + Et * (eps - epsP),
+    );
+
+    const expectedYield = 16_000 / 39;
+    const expectedResilience = (expectedYield * expectedYield) / (2 * E);
+
+    const result = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.002],
+      },
+    );
+
+    expect(result.resilienceMJm3).not.toBeNull();
+    expect(
+      Math.abs((result.resilienceMJm3 ?? 0) - expectedResilience) /
+        expectedResilience,
+    ).toBeLessThan(1e-6);
+  });
+
+  it('trunca trueSeries exatamente no UTS sem pontos de estricção e emite warning informativo', () => {
+    const strains = [
+      0, 0.001, 0.002, 0.005, 0.01, 0.03, 0.06, 0.1, 0.14, 0.17, 0.2,
+    ];
+    const stresses = [0, 200, 400, 415, 440, 480, 510, 530, 505, 470, 420];
+    const utsIdx = 7; // 530 MPa em strain = 0.10
+
+    const result = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.002],
+      },
+    );
+
+    expect(result.utsMPa).toBeCloseTo(530, 6);
+    expect(result.trueSeries.x).toHaveLength(utsIdx + 1);
+    expect(result.trueSeries.y).toHaveLength(utsIdx + 1);
+    expect(result.trueUniformStrain).toBeCloseTo(Math.log(1 + 0.1), 8);
+    expect(result.trueUtsMPa).toBeCloseTo(530 * 1.1, 6);
+    expect(
+      result.warnings.some(
+        (w) =>
+          w.level === 'info' && w.code === 'TRUE_CURVE_TRUNCATED_AT_UTS',
+      ),
+    ).toBe(true);
+  });
+
+  it('remove exatamente 10 pontos da cauda pós-fratura quando trimPostFracture está ativo e preserva tenacidade', () => {
+    const baseStrains = [
+      0, 0.001, 0.002, 0.005, 0.01, 0.03, 0.06, 0.1, 0.14, 0.18,
+    ];
+    const baseStresses = [0, 200, 400, 415, 440, 480, 510, 530, 490, 430];
+
+    const baseline = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: baseStrains,
+        rawY: baseStresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.002],
+      },
+    );
+
+    const tailStrains = Array.from({ length: 10 }, (_, k) => 0.185 + k * 0.005);
+    const tailStresses = Array.from({ length: 10 }, (_, k) =>
+      Math.max(0.05, 0.5 - k * 0.05),
+    );
+
+    const trimmedResult = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: [...baseStrains, ...tailStrains],
+        rawY: [...baseStresses, ...tailStresses],
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.002],
+        trimPostFracture: true,
+        postFractureDropPercent: 80,
+      },
+    );
+
+    expect(trimmedResult.trimmedPostFracturePoints).toBe(10);
+    expect(trimmedResult.processedSeries.x).toHaveLength(baseStrains.length);
+    expect(trimmedResult.fractureStressMPa).toBeCloseTo(430, 6);
+    expect(trimmedResult.toughnessMJm3).toBeCloseTo(baseline.toughnessMJm3, 6);
+    expect(
+      trimmedResult.warnings.some(
+        (w) => w.level === 'info' && w.code === 'POST_FRACTURE_TRIMMED',
+      ),
+    ).toBe(true);
+  });
+
+  it('retorna resilienceMJm3 e hollomonFit nulos com warning HOLLOMON_UNAVAILABLE_BRITTLE em material frágil', () => {
+    const E = 70_000;
+    const strains = [0, 0.0003, 0.0006, 0.0009, 0.0012, 0.0015];
+    const stresses = strains.map((eps) => E * eps);
+
+    const result = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.0015],
+      },
+    );
+
+    expect(result.resilienceMJm3).toBeNull();
+    expect(result.hollomonFit).toBeNull();
+    expect(
+      result.warnings.some(
+        (w) =>
+          w.level === 'info' && w.code === 'HOLLOMON_UNAVAILABLE_BRITTLE',
+      ),
+    ).toBe(true);
+  });
+});

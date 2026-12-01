@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeDescriptiveStats,
   findLineCurveIntersection,
   linearRegression,
   savitzkyGolay,
@@ -105,5 +106,56 @@ describe('core/math — trapezoidalIntegral e findLineCurveIntersection', () => 
 
     const noHit = findLineCurveIntersection(x, y, 10, 50);
     expect(noHit).toBeNull();
+  });
+});
+
+describe('core/math — computeDescriptiveStats', () => {
+  it('calcula média exata, desvio-padrão amostral (n-1), CV%, mín e máx ignorando null e NaN', () => {
+    const stats = computeDescriptiveStats([
+      10,
+      null,
+      12,
+      undefined,
+      Number.NaN,
+      14,
+      16,
+      Number.POSITIVE_INFINITY,
+    ]);
+    // Valores válidos: [10, 12, 14, 16] => mean = 13, s^2 = (9 + 1 + 1 + 9)/3 = 20/3
+    const expectedSd = Math.sqrt(20 / 3);
+    const expectedCv = (expectedSd / 13) * 100;
+
+    expect(stats.count).toBe(4);
+    expect(stats.mean).toBeCloseTo(13, 12);
+    expect(stats.sampleStdDev).toBeCloseTo(expectedSd, 12);
+    expect(stats.cvPercent).toBeCloseTo(expectedCv, 12);
+    expect(stats.min).toBe(10);
+    expect(stats.max).toBe(16);
+  });
+
+  it('retorna sampleStdDev e cvPercent nulos quando n = 1, n = 0 ou média = 0', () => {
+    const single = computeDescriptiveStats([205.4, null, Number.NaN]);
+    expect(single.count).toBe(1);
+    expect(single.mean).toBeCloseTo(205.4, 12);
+    expect(single.sampleStdDev).toBeNull();
+    expect(single.cvPercent).toBeNull();
+    expect(single.min).toBeCloseTo(205.4, 12);
+    expect(single.max).toBeCloseTo(205.4, 12);
+
+    const empty = computeDescriptiveStats([null, undefined, Number.NaN]);
+    expect(empty).toEqual({
+      count: 0,
+      mean: null,
+      sampleStdDev: null,
+      cvPercent: null,
+      min: null,
+      max: null,
+    });
+
+    const zeroMean = computeDescriptiveStats([-5, 5]);
+    expect(zeroMean.count).toBe(2);
+    expect(zeroMean.mean).toBe(0);
+    expect(zeroMean.sampleStdDev).toBeCloseTo(Math.sqrt(50), 12);
+    expect(zeroMean.cvPercent).toBeNull();
   });
 });

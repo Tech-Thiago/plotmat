@@ -95,6 +95,12 @@ export interface TensileParams {
   elasticRange: [number, number] | null;
   /** Deslocamento percentual em razão adimensional para tensão de escoamento (padrão: `0.002` = 0,2%). */
   yieldOffset: number;
+  /** Ativa o recorte automático da cauda pós-fratura após queda brusca de tensão em relação ao UTS. */
+  trimPostFracture: boolean;
+  /** Queda percentual em relação ao pico de tensão (UTS) usada como critério de recorte pós-fratura (padrão: `80`). */
+  postFractureDropPercent: number;
+  /** Intervalo opcional `[epsVMin, epsVMax]` em deformação verdadeira (`mm/mm`) para o ajuste de Hollomon, ou `null` para automático (escoamento até UTS). */
+  hollomonRange: [number, number] | null;
 }
 
 /**
@@ -109,7 +115,36 @@ export const defaultTensileParams: TensileParams = {
   toeCorrection: false,
   elasticRange: null,
   yieldOffset: 0.002,
+  trimPostFracture: false,
+  postFractureDropPercent: 80,
+  hollomonRange: null,
 };
+
+/**
+ * Resultado do ajuste da lei de encruamento de Hollomon ($\sigma_v = K \cdot \varepsilon_v^n$, ASTM E646).
+ */
+export interface HollomonFitResult {
+  /** Coeficiente de resistência $K$ em `MPa`. */
+  kMPa: number;
+  /** Expoente de encruamento $n$ (adimensional). */
+  n: number;
+  /** Erro padrão de $n$ proveniente da regressão linear em log–log. */
+  nStandardError: number;
+  /** Intercepto $\ln K$ da regressão linear em log–log. */
+  lnK: number;
+  /** Coeficiente de determinação ($R^2$) no espaço $\ln\sigma_v \times \ln\varepsilon_v$. */
+  r2: number;
+  /** Raiz do erro quadrático médio (RMSE) no espaço $\ln\sigma_v$. */
+  rmseLog: number;
+  /** Quantidade de pontos válidos utilizados no ajuste de Hollomon. */
+  pointCount: number;
+  /** Domínio real em $\varepsilon_v$ (`mm/mm`) efetivamente utilizado no ajuste. */
+  trueStrainRange: [number, number];
+  /** Resultado completo da regressão linear em $\ln\sigma_v \times \ln\varepsilon_v$, incluindo resíduos. */
+  logFit: LinearFitResult;
+  /** Pontos da curva predita $\sigma_v = K \cdot \varepsilon_v^n$ no intervalo ajustado para sobreposição. */
+  predictedTrueCurve: { x: number[]; y: number[] };
+}
 
 /**
  * Definição geométrica da reta auxiliar de escoamento (offset) para plotagem.
@@ -122,12 +157,13 @@ export interface TensileOffsetLine {
 }
 
 /**
- * Resultado completo da análise de Ensaio de Tração em unidades de engenharia (`MPa`, `GPa`, `mm/mm`).
+ * Resultado completo da análise de Ensaio de Tração em unidades de engenharia (`MPa`, `GPa`, `mm/mm`)
+ * e grandezas verdadeiras até o início da estricção.
  */
 export interface TensileResult {
   /** Série original convertida para `MPa` vs `mm/mm`, sem suavização nem correção de *toe*. */
   rawSeries: SeriesData;
-  /** Série efetivamente processada (após suavização e eventual deslocamento de *toe*). */
+  /** Série efetivamente processada (após suavização, eventual deslocamento de *toe* e eventual recorte pós-fratura). */
   processedSeries: SeriesData;
   /** Resultado da regressão linear no regime elástico (`MPa` vs `mm/mm`). */
   elasticFit: LinearFitResult;
@@ -155,6 +191,18 @@ export interface TensileResult {
   fractureStrain: number;
   /** Módulo de tenacidade ($U_T$, área sob a curva processada para $\varepsilon \ge 0$) em `MJ/m³`. */
   toughnessMJm3: number;
+  /** Quantidade de pontos descartados no final pelo recorte pós-fratura (`0` quando desligado ou sem queda brusca). */
+  trimmedPostFracturePoints: number;
+  /** Módulo de resiliência ($U_r = \sigma_{0,2}^2 / (2E)$) em `MJ/m³`, ou `null` se não houver escoamento definido. */
+  resilienceMJm3: number | null;
+  /** Curva tensão–deformação verdadeira ($\sigma_v \times \varepsilon_v$) limitada estritamente de $\varepsilon \ge 0$ até o índice do UTS. */
+  trueSeries: SeriesData;
+  /** Tensão verdadeira correspondente ao início da estricção (UTS) em `MPa`. */
+  trueUtsMPa: number;
+  /** Deformação verdadeira uniforme correspondente ao início da estricção (UTS) em `mm/mm`. */
+  trueUniformStrain: number;
+  /** Resultado do ajuste de encruamento de Hollomon (ASTM E646), ou `null` se indisponível. */
+  hollomonFit: HollomonFitResult | null;
   /** Avisos informativos e diagnósticos emitidos durante o cálculo. */
   warnings: AnalysisWarning[];
 }

@@ -14,12 +14,26 @@ export {
 } from './pngExport.ts';
 export { exportPdfFile, type PdfExportOptions } from './pdfExport.ts';
 export {
+  buildBatchResultsJson,
   buildProcessedDataCsv,
+  buildReplicatesSummaryCsv,
   buildResultsJson,
   buildResultsSummaryCsv,
+  computeBatchDescriptiveSummary,
+  exportBatchResultsJsonFile,
   exportProcessedDataCsvFile,
+  exportReplicatesSummaryCsvFile,
   exportResultsJsonFile,
   exportResultsSummaryCsvFile,
+  type BatchDescriptiveSummary,
+  type BatchSpecimenExportItem,
   type CsvLocale,
   type ExportMeta,
 } from './dataExport.ts';
+export {
+  buildLatexTable,
+  buildTsvTable,
+  escapeLatexCell,
+  type ScientificTableData,
+} from './tableExport.ts';
+export { copyTextToClipboard } from './clipboard.ts';

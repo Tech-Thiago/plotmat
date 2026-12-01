@@ -18,7 +18,12 @@ import {
   validateGaugeLengthMm,
   validatePositiveFinite,
 } from '../../core/units/index.ts';
-import type { TensileInput, TensileParams, TensileResult } from './schema.ts';
+import type {
+  HollomonFitResult,
+  TensileInput,
+  TensileParams,
+  TensileResult,
+} from './schema.ts';
 
 function validateInputVectors(
   rawX: readonly number[],
@@ -235,6 +240,15 @@ export function computeTensile(
     params.yieldOffset,
     'Offset para tensão de escoamento',
   );
+  if (
+    !Number.isFinite(params.postFractureDropPercent) ||
+    params.postFractureDropPercent <= 0 ||
+    params.postFractureDropPercent > 100
+  ) {
+    throw new Error(
+      'O percentual de queda para recorte pós-fratura deve estar entre 0 e 100%.',
+    );
+  }
 
   const warnings: AnalysisWarning[] = [];
   const { strain: rawStrain, stress: rawStress } =
@@ -251,7 +265,7 @@ export function computeTensile(
   };
 
   let processedStrain = [...rawStrain];
-  const processedStress = params.smoothing.enabled
+  let processedStress = params.smoothing.enabled
     ? savitzkyGolay(
         rawStress,
         params.smoothing.windowSize,
@@ -298,6 +312,28 @@ export function computeTensile(
     });
   }
 
+  const utsIdx = findPeakStressIndex(processedStress);
+  const utsMPa = processedStress[utsIdx];
+
+  // 2. Recorte automático da cauda pós-fratura (opcional)
+  let trimmedPostFracturePoints = 0;
+  if (params.trimPostFracture) {
+    const threshold = utsMPa * (1 - params.postFractureDropPercent / 100);
+    for (let i = utsIdx + 1; i < processedStress.length; i += 1) {
+      if (processedStress[i] < threshold) {
+        trimmedPostFracturePoints = processedStress.length - i;
+        processedStrain = processedStrain.slice(0, i);
+        processedStress = processedStress.slice(0, i);
+        warnings.push({
+          level: 'info',
+          code: 'POST_FRACTURE_TRIMMED',
+          message: `Recorte pós-fratura aplicado: ${trimmedPostFracturePoints} pontos descartados após queda de tensão superior a ${params.postFractureDropPercent.toFixed(1).replace('.', ',')}% em relação ao UTS.`,
+        });
+        break;
+      }
+    }
+  }
+
   const processedSeries: SeriesData = {
     name: input.sampleName ?? 'Curva Processada',
     x: processedStrain,
@@ -312,8 +348,6 @@ export function computeTensile(
   const youngsModulusGPa = youngsModulusMPa / 1000;
   const youngsModulusStdErrorGPa = elasticFit.slopeStandardError / 1000;
 
-  const utsIdx = findPeakStressIndex(processedStress);
-  const utsMPa = processedStress[utsIdx];
   const uniformStrain = processedStrain[utsIdx];
 
   const lastIdx = processedStrain.length - 1;
@@ -359,6 +393,146 @@ export function computeTensile(
     processedStress,
   );
 
+  // 3. Módulo de Resiliência (U_r = sigma_y^2 / (2E))
+  const resilienceMJm3 =
+    yieldStrengthMPa !== null && youngsModulusMPa > 0
+      ? (yieldStrengthMPa * yieldStrengthMPa) / (2 * youngsModulusMPa)
+      : null;
+
+  // 4. Curva Tensão–Deformação Verdadeira até o início da estricção (UTS)
+  const trueStrain: number[] = [];
+  const trueStress: number[] = [];
+  for (let i = 0; i <= utsIdx; i += 1) {
+    const eps = processedStrain[i];
+    const sigma = processedStress[i];
+    if (eps >= 0 && 1 + eps > 0) {
+      trueStrain.push(Math.log(1 + eps));
+      trueStress.push(sigma * (1 + eps));
+    }
+  }
+
+  const trueSeries: SeriesData = {
+    name: input.sampleName
+      ? `${input.sampleName} (Verdadeira)`
+      : 'Curva Verdadeira',
+    x: trueStrain,
+    y: trueStress,
+    xLabel: 'Deformação Verdadeira',
+    yLabel: 'Tensão Verdadeira',
+    xUnit: 'mm/mm',
+    yUnit: 'MPa',
+  };
+
+  const trueUtsMPa =
+    trueStress.length > 0 ? trueStress[trueStress.length - 1] : 0;
+  const trueUniformStrain =
+    trueStrain.length > 0 ? trueStrain[trueStrain.length - 1] : 0;
+
+  if (utsIdx < processedStrain.length - 1) {
+    warnings.push({
+      level: 'info',
+      code: 'TRUE_CURVE_TRUNCATED_AT_UTS',
+      message:
+        'A curva tensão–deformação verdadeira foi encerrada no início da estricção (σ_UTS), ponto a partir do qual a hipótese de volume constante e seção transversal uniforme deixa de ser válida.',
+    });
+  }
+
+  // 5. Ajuste de Encruamento de Hollomon (sigma_v = K * eps_v^n, ASTM E646)
+  let hollomonFit: HollomonFitResult | null = null;
+  let hollomonBounds: [number, number] | null = null;
+
+  if (params.hollomonRange !== null) {
+    const [r0, r1] = params.hollomonRange;
+    if (!Number.isFinite(r0) || !Number.isFinite(r1)) {
+      throw new Error(
+        'O intervalo manual de Hollomon deve conter limites numéricos finitos.',
+      );
+    }
+    hollomonBounds = [Math.min(r0, r1), Math.max(r0, r1)];
+  } else if (yieldStrain === null) {
+    warnings.push({
+      level: 'info',
+      code: 'HOLLOMON_UNAVAILABLE_BRITTLE',
+      message:
+        'O modelo de encruamento de Hollomon requer uma região plástica uniforme definida após o escoamento; ajuste indisponível para comportamento frágil.',
+    });
+  } else {
+    const yieldTrueStrain = Math.log(1 + yieldStrain);
+    hollomonBounds = [yieldTrueStrain, trueUniformStrain];
+  }
+
+  if (hollomonBounds !== null) {
+    const [minTrueStrain, maxTrueStrain] = hollomonBounds;
+    const validEpsV: number[] = [];
+    const validSigmaV: number[] = [];
+
+    for (let i = 0; i < trueStrain.length; i += 1) {
+      const ev = trueStrain[i];
+      const sv = trueStress[i];
+      if (
+        ev >= minTrueStrain &&
+        ev <= maxTrueStrain &&
+        ev > 0 &&
+        sv > 0
+      ) {
+        validEpsV.push(ev);
+        validSigmaV.push(sv);
+      }
+    }
+
+    if (validEpsV.length < 3) {
+      warnings.push({
+        level: 'warning',
+        code: 'HOLLOMON_INSUFFICIENT_POINTS',
+        message: `Pontos insuficientes na região plástica uniforme para o ajuste de Hollomon (encontrados: ${validEpsV.length}, mínimo: 3).`,
+      });
+    } else {
+      const lnX = validEpsV.map(Math.log);
+      const lnY = validSigmaV.map(Math.log);
+      try {
+        const logFit = linearRegression(lnX, lnY);
+        const n = logFit.slope;
+        const nStandardError = logFit.slopeStandardError;
+        const lnK = logFit.intercept;
+        const kMPa = Math.exp(lnK);
+        const domainMin = Math.min(...validEpsV);
+        const domainMax = Math.max(...validEpsV);
+        const trueStrainRange: [number, number] = [domainMin, domainMax];
+
+        const sampleCount = 60;
+        const predX: number[] = [];
+        const predY: number[] = [];
+        for (let k = 0; k < sampleCount; k += 1) {
+          const ev =
+            domainMin +
+            ((domainMax - domainMin) * k) / (sampleCount - 1);
+          predX.push(ev);
+          predY.push(kMPa * Math.pow(ev, n));
+        }
+
+        hollomonFit = {
+          kMPa,
+          n,
+          nStandardError,
+          lnK,
+          r2: logFit.r2,
+          rmseLog: logFit.rmse,
+          pointCount: logFit.pointCount,
+          trueStrainRange,
+          logFit,
+          predictedTrueCurve: { x: predX, y: predY },
+        };
+      } catch {
+        warnings.push({
+          level: 'warning',
+          code: 'HOLLOMON_INSUFFICIENT_POINTS',
+          message:
+            'Variância insuficiente em deformação verdadeira no intervalo selecionado para o ajuste de Hollomon.',
+        });
+      }
+    }
+  }
+
   return {
     rawSeries,
     processedSeries,
@@ -380,6 +554,12 @@ export function computeTensile(
     fractureStressMPa,
     fractureStrain,
     toughnessMJm3,
+    trimmedPostFracturePoints,
+    resilienceMJm3,
+    trueSeries,
+    trueUtsMPa,
+    trueUniformStrain,
+    hollomonFit,
     warnings,
   };
 }

@@ -1,20 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildReplicatesTensileTableData,
+  buildSingleTensileTableData,
   computeTensile,
   defaultTensileParams,
   tensileMethodology,
 } from '../../modules/tensile/index.ts';
 import {
+  buildBatchResultsJson,
+  buildLatexTable,
   buildProcessedDataCsv,
+  buildReplicatesSummaryCsv,
   buildResultsJson,
   buildResultsSummaryCsv,
+  buildTsvTable,
   computePixelDimensions,
+  escapeLatexCell,
+  type BatchSpecimenExportItem,
   type ExportMeta,
 } from './index.ts';
 
 function createDuctileSampleResult() {
-  const strains = [0, 0.001, 0.002, 0.003, 0.006, 0.01];
-  const stresses = [0, 200, 400, 410, 440, 480];
+  const strains = [0, 0.001, 0.002, 0.003, 0.006, 0.01, 0.03, 0.06, 0.08];
+  const stresses = [0, 200, 400, 410, 440, 480, 520, 540, 500];
   return computeTensile(
     {
       inputMode: 'stress-strain',
@@ -88,14 +96,19 @@ describe('core/export — CSV e JSON de dados e resultados', () => {
     const linesPt = csvPt.slice(1).trimEnd().split('\r\n');
     expect(linesPt).toHaveLength(1 + result.processedSeries.x.length);
     expect(linesPt[0]).toContain(';');
-    expect(linesPt[2]).toBe('0,001000;0,1000;200,0000;200,0000');
+    expect(linesPt[0]).toContain('Deformacao_Verdadeira_mm_mm;Tensao_Verdadeira_MPa');
+    expect(linesPt[2]).toBe('0,001000;0,1000;200,0000;200,0000;0,001000;200,2000');
+    // Última linha é pós-UTS (0.08 -> 500 MPa após UTS 540 MPa) -> colunas verdadeiras vazias
+    expect(linesPt[linesPt.length - 1].endsWith(';;')).toBe(true);
 
     const csvEn = buildProcessedDataCsv(result, { locale: 'en-US' });
     expect(csvEn.startsWith('\uFEFF')).toBe(false);
     const linesEn = csvEn.trimEnd().split('\r\n');
     expect(linesEn).toHaveLength(1 + result.processedSeries.x.length);
     expect(linesEn[0]).toContain(',');
-    expect(linesEn[2]).toBe('0.001000,0.1000,200.0000,200.0000');
+    expect(linesEn[0]).toContain('True_strain_mm_mm,True_stress_MPa');
+    expect(linesEn[2]).toBe('0.001000,0.1000,200.0000,200.0000,0.001000,200.2000');
+    expect(linesEn[linesEn.length - 1].endsWith(',,')).toBe(true);
   });
 
   it('gera CSV de resumo de resultados para material dúctil e frágil', () => {
@@ -105,7 +118,12 @@ describe('core/export — CSV e JSON de dados e resultados', () => {
     });
     expect(summaryPt.startsWith('\uFEFF')).toBe(true);
     expect(summaryPt).toContain('Módulo de Elasticidade (Young);E;200,0000');
-    expect(summaryPt).toContain('Limite de Resistência à Tração;σ_UTS;480,0000');
+    expect(summaryPt).toContain('Limite de Resistência à Tração;σ_UTS;540,0000');
+    expect(summaryPt).toContain('Módulo de Resiliência;U_r;');
+    expect(summaryPt).toContain('Tensão Verdadeira no UTS;σ_v,UTS;572,4000');
+    expect(summaryPt).toContain('Coeficiente de Resistência (Hollomon);K;');
+    expect(summaryPt).toContain('Expoente de Encruamento (Hollomon);n;');
+    expect(summaryPt).toContain('R² do Ajuste de Hollomon;R²_Hollomon;');
 
     const brittle = createBrittleSampleResult();
     const summaryBrittle = buildResultsSummaryCsv(
@@ -114,9 +132,40 @@ describe('core/export — CSV e JSON de dados e resultados', () => {
       { locale: 'en-US' },
     );
     expect(summaryBrittle).toContain('Offset Yield Strength,σ_y,Not reached (brittle)');
+    expect(summaryBrittle).toContain('Modulus of Resilience,U_r,Not reached (brittle)');
+    expect(summaryBrittle).toContain('Strength Coefficient (Hollomon),K,N/A');
   });
 
-  it('gera JSON completo estruturado inclusive para material frágil (yieldStrengthMPa null)', () => {
+  it('gera JSON completo estruturado para material dúctil (Hollomon + resiliência) e frágil', () => {
+    const ductile = createDuctileSampleResult();
+    const ductileJson = JSON.parse(
+      buildResultsJson(
+        ductile,
+        { ...defaultTensileParams, elasticRange: [0, 0.002] },
+        BASE_META,
+      ),
+    ) as {
+      results: {
+        trimmedPostFracturePoints: number;
+        resilienceMJm3: number | null;
+        trueUtsMPa: number;
+        trueUniformStrain: number;
+        hollomonFit: {
+          kMPa: number;
+          n: number;
+          r2: number;
+          pointCount: number;
+        } | null;
+      };
+    };
+
+    expect(ductileJson.results.trimmedPostFracturePoints).toBe(0);
+    expect(ductileJson.results.resilienceMJm3).not.toBeNull();
+    expect(ductileJson.results.trueUtsMPa).toBeCloseTo(540 * 1.06, 4);
+    expect(ductileJson.results.trueUniformStrain).toBeCloseTo(Math.log(1.06), 6);
+    expect(ductileJson.results.hollomonFit).not.toBeNull();
+    expect(ductileJson.results.hollomonFit!.pointCount).toBeGreaterThanOrEqual(3);
+
     const brittle = createBrittleSampleResult();
     const jsonText = buildResultsJson(
       brittle,
@@ -139,7 +188,13 @@ describe('core/export — CSV e JSON de dados e resultados', () => {
       application: string;
       metadata: { sampleName: string; techniqueId: string };
       fitQuality: { r2: number; pointCount: number };
-      results: { youngsModulusGPa: number; yieldStrengthMPa: number | null; utsMPa: number };
+      results: {
+        youngsModulusGPa: number;
+        yieldStrengthMPa: number | null;
+        utsMPa: number;
+        resilienceMJm3: number | null;
+        hollomonFit: unknown;
+      };
       warnings: { parser: unknown[]; analysis: unknown[] };
       methodology: { references: Array<{ code: string }> };
     };
@@ -152,8 +207,224 @@ describe('core/export — CSV e JSON de dados e resultados', () => {
     expect(parsed.results.youngsModulusGPa).toBeCloseTo(140, 6);
     expect(parsed.results.yieldStrengthMPa).toBeNull();
     expect(parsed.results.utsMPa).toBeCloseTo(210, 6);
+    expect(parsed.results.resilienceMJm3).toBeNull();
+    expect(parsed.results.hollomonFit).toBeNull();
     expect(parsed.warnings.parser).toHaveLength(1);
     expect(parsed.warnings.analysis.length).toBeGreaterThanOrEqual(1);
     expect(parsed.methodology.references.map((r) => r.code)).toContain('ASTM E8/E8M');
+    expect(parsed.methodology.references.map((r) => r.code)).toContain('ASTM E646');
+  });
+
+  it('gera CSV comparativo de réplicas (pt-BR e en-US) e JSON de lote descontando amostra frágil e excluída', () => {
+    const ductile1 = createDuctileSampleResult();
+    const ductile2 = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: [0, 0.001, 0.002, 0.003, 0.006, 0.01, 0.03, 0.06, 0.08],
+        rawY: [0, 210, 420, 430, 460, 500, 540, 560, 515],
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+        sampleName: 'Aço Teste CP02',
+      },
+      { ...defaultTensileParams, elasticRange: [0, 0.002] },
+    );
+    const brittle = createBrittleSampleResult();
+    const excludedDuctile = createDuctileSampleResult();
+
+    const batch: BatchSpecimenExportItem[] = [
+      {
+        id: 'sp-1',
+        name: 'Aço CP01',
+        fileName: 'aco_cp01.csv',
+        color: '#0f172a',
+        includeInStats: true,
+        params: { ...defaultTensileParams, elasticRange: [0, 0.002] },
+        result: ductile1,
+      },
+      {
+        id: 'sp-2',
+        name: 'Aço CP02',
+        fileName: 'aco_cp02.csv',
+        color: '#0072B2',
+        includeInStats: true,
+        params: { ...defaultTensileParams, elasticRange: [0, 0.002] },
+        result: ductile2,
+      },
+      {
+        id: 'sp-3',
+        name: 'Cerâmica CP03',
+        fileName: 'ceramica_cp03.csv',
+        color: '#D55E00',
+        includeInStats: true,
+        params: { ...defaultTensileParams, elasticRange: [0, 0.0015] },
+        result: brittle,
+      },
+      {
+        id: 'sp-4',
+        name: 'Outlier Excluído',
+        fileName: 'outlier.csv',
+        color: '#009E73',
+        includeInStats: false,
+        params: { ...defaultTensileParams, elasticRange: [0, 0.002] },
+        result: excludedDuctile,
+      },
+    ];
+
+    const csvPt = buildReplicatesSummaryCsv(batch, { locale: 'pt-BR' });
+    expect(csvPt.startsWith('\uFEFF')).toBe(true);
+    expect(csvPt).toContain('Aço CP01;aco_cp01.csv;Sim;');
+    expect(csvPt).toContain('Outlier Excluído;outlier.csv;Não;');
+    expect(csvPt).toContain('Módulo de Elasticidade (E);GPa;3;');
+    expect(csvPt).toContain('Tensão de Escoamento (σ_0,2);MPa;2;');
+    expect(csvPt).toContain('Coeficiente de Resistência (K);MPa;2;');
+
+    const csvEn = buildReplicatesSummaryCsv(batch, { locale: 'en-US' });
+    expect(csvEn.startsWith('\uFEFF')).toBe(false);
+    expect(csvEn).toContain('Elastic Modulus (E),GPa,3,');
+    expect(csvEn).toContain('Yield Strength (σ_0.2),MPa,2,');
+
+    const batchJson = JSON.parse(
+      buildBatchResultsJson(batch, { exportedAt: '2026-12-01T12:00:00.000Z' }),
+    ) as {
+      application: string;
+      specimenCount: number;
+      includedInStatsCount: number;
+      specimens: Array<{ id: string; includeInStats: boolean }>;
+      statistics: {
+        youngsModulusGPa: { count: number; mean: number | null; sampleStdDev: number | null };
+        yieldStrengthMPa: { count: number; mean: number | null };
+        resilienceMJm3: { count: number };
+        hollomonKMPa: { count: number };
+        hollomonN: { count: number };
+      };
+    };
+
+    expect(batchJson.application).toBe('PlotMat');
+    expect(batchJson.specimenCount).toBe(4);
+    expect(batchJson.includedInStatsCount).toBe(3);
+    expect(batchJson.specimens).toHaveLength(4);
+    expect(batchJson.statistics.youngsModulusGPa.count).toBe(3);
+    expect(batchJson.statistics.youngsModulusGPa.mean).toBeCloseTo(
+      (200 + 210 + 140) / 3,
+      6,
+    );
+    expect(batchJson.statistics.youngsModulusGPa.sampleStdDev).not.toBeNull();
+    expect(batchJson.statistics.yieldStrengthMPa.count).toBe(2);
+    expect(batchJson.statistics.resilienceMJm3.count).toBe(2);
+    expect(batchJson.statistics.hollomonKMPa.count).toBe(2);
+    expect(batchJson.statistics.hollomonN.count).toBe(2);
+  });
+});
+
+describe('core/export — Tabelas científicas LaTeX / TSV e adaptadores', () => {
+  it('escapeLatexCell escapa caracteres reservados e converte símbolos Unicode sem duplo escape', () => {
+    expect(escapeLatexCell('99,8% & #1_a')).toBe('99,8\\% \\& \\#1\\_a');
+    expect(escapeLatexCell('201,4 ± 3,2')).toBe('201,4 $\\pm$ 3,2');
+    expect(escapeLatexCell('MJ/m³')).toBe('MJ/m$^3$');
+    expect(escapeLatexCell('mm²')).toBe('mm$^2$');
+    expect(escapeLatexCell('σ₀,₂')).toBe('$\\sigma_{0,2}$');
+    expect(escapeLatexCell('—')).toBe('---');
+    expect(escapeLatexCell('R²')).toBe('R$^2$');
+    expect(escapeLatexCell('a\\b')).toBe('a\\textbackslash{}b');
+  });
+
+  it('buildLatexTable gera estrutura booktabs completa com legenda, label e nota de rodapé', () => {
+    const latex = buildLatexTable({
+      caption: 'Resumo 100% — Aço_1020',
+      label: 'tab:teste',
+      headers: ['Grandeza', 'Valor (MJ/m³)'],
+      alignments: ['l', 'r'],
+      rows: [
+        ['Escoamento (σ₀,₂)', '310,5 ± 4,2'],
+        ['Lacuna', '—'],
+      ],
+      notes: ['Norma ASTM E8 & E646.'],
+    });
+
+    expect(latex).toContain('\\begin{table}[htbp]');
+    expect(latex).toContain('\\centering');
+    expect(latex).toContain('\\caption{Resumo 100\\% --- Aço\\_1020}');
+    expect(latex).toContain('\\label{tab:teste}');
+    expect(latex).toContain('\\begin{tabular}{lr}');
+    expect(latex).toContain('\\toprule');
+    expect(latex).toContain('Grandeza & Valor (MJ/m$^3$) \\\\');
+    expect(latex).toContain('\\midrule');
+    expect(latex).toContain('Escoamento ($\\sigma_{0,2}$) & 310,5 $\\pm$ 4,2 \\\\');
+    expect(latex).toContain('Lacuna & --- \\\\');
+    expect(latex).toContain('\\bottomrule');
+    expect(latex).toContain('\\par\\vspace{4pt}{\\footnotesize Nota: Norma ASTM E8 \\& E646.}');
+    expect(latex).toContain('\\end{table}');
+  });
+
+  it('buildTsvTable separa colunas por tabulação e linhas por quebra simples mantendo pt-BR', () => {
+    const tsv = buildTsvTable({
+      caption: 'Teste',
+      label: 'tab:tsv',
+      headers: ['Propriedade', 'Valor'],
+      rows: [
+        ['Módulo\nElástico', '201,4 ± 3,2'],
+        ['Energia', '12,34'],
+      ],
+    });
+
+    const lines = tsv.split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe('Propriedade\tValor');
+    expect(lines[1]).toBe('Módulo Elástico\t201,4 ± 3,2');
+    expect(lines[2]).toBe('Energia\t12,34');
+  });
+
+  it('buildSingleTensileTableData gera 4 colunas e preenche "—" em material frágil', () => {
+    const brittle = createBrittleSampleResult();
+    const table = buildSingleTensileTableData('Cerâmica Teste', brittle);
+
+    expect(table.headers).toEqual(['Propriedade', 'Símbolo', 'Valor', 'Unidade']);
+    expect(table.label).toBe('tab:tracao-resultados');
+    expect(table.rows.length).toBe(11);
+
+    const yieldRow = table.rows.find((r) => r[0].includes('Escoamento'));
+    const resilienceRow = table.rows.find((r) => r[0].includes('Resiliência'));
+    const kRow = table.rows.find((r) => r[1] === 'K');
+    const nRow = table.rows.find((r) => r[1] === 'n');
+
+    expect(yieldRow?.[2]).toBe('—');
+    expect(resilienceRow?.[2]).toBe('—');
+    expect(kRow?.[2]).toBe('—');
+    expect(nRow?.[2]).toBe('—');
+  });
+
+  it('buildReplicatesTensileTableData contabiliza n válido correto e formata Média ± DP com amostra frágil', () => {
+    const ductile1 = createDuctileSampleResult();
+    const ductile2 = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: [0, 0.001, 0.002, 0.003, 0.006, 0.01, 0.03, 0.06, 0.08],
+        rawY: [0, 210, 420, 430, 460, 500, 540, 560, 515],
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+        sampleName: 'Aço CP02',
+      },
+      { ...defaultTensileParams, elasticRange: [0, 0.002] },
+    );
+    const brittle = createBrittleSampleResult();
+
+    const table = buildReplicatesTensileTableData([
+      { name: 'CP01', includeInStats: true, result: ductile1 },
+      { name: 'CP02', includeInStats: true, result: ductile2 },
+      { name: 'Cerâmica', includeInStats: true, result: brittle },
+    ]);
+
+    expect(table.label).toBe('tab:tracao-estatistica');
+    expect(table.caption).toContain('n = 3');
+
+    const eRow = table.rows.find((r) => r[0].includes('(E)'));
+    const yieldRow = table.rows.find((r) => r[0].includes('Escoamento'));
+    const kRow = table.rows.find((r) => r[0].includes('(K)'));
+
+    expect(eRow?.[2]).toBe('3');
+    expect(eRow?.[3]).toContain(' ± ');
+    expect(yieldRow?.[2]).toBe('2');
+    expect(yieldRow?.[3]).toContain(' ± ');
+    expect(kRow?.[2]).toBe('2');
   });
 });

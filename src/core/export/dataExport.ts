@@ -1,10 +1,14 @@
+import {
+  computeDescriptiveStats,
+  type DescriptiveStats,
+} from '../math/index.ts';
 import type { AnalysisWarning, MethodologyDoc } from '../types/index.ts';
 import type { CrossSectionGeometry, LengthUnit } from '../units/index.ts';
 import type {
   TensileInputMode,
   TensileParams,
   TensileResult,
-} from '../..//modules/tensile/index.ts';
+} from '../../modules/tensile/index.ts';
 import { triggerBlobDownload } from './download.ts';
 
 export type CsvLocale = 'pt-BR' | 'en-US';
@@ -52,9 +56,21 @@ function escapeCsvField(raw: string, delimiter: string): string {
   return raw;
 }
 
+function findPeakIndex(values: readonly number[]): number {
+  let maxIdx = 0;
+  let maxVal = values[0] ?? -Infinity;
+  for (let i = 1; i < values.length; i += 1) {
+    if (values[i] > maxVal) {
+      maxVal = values[i];
+      maxIdx = i;
+    }
+  }
+  return maxIdx;
+}
+
 /**
  * Gera CSV com a série experimental completa (deformação em `mm/mm` e `%`,
- * tensão bruta e tensão processada em `MPa`).
+ * tensão bruta e tensão processada em `MPa`, além da curva verdadeira até o UTS).
  */
 export function buildProcessedDataCsv(
   result: TensileResult,
@@ -71,16 +87,21 @@ export function buildProcessedDataCsv(
           'Deformacao_processada (%)',
           'Tensao_bruta (MPa)',
           'Tensao_processada (MPa)',
+          'Deformacao_Verdadeira_mm_mm',
+          'Tensao_Verdadeira_MPa',
         ]
       : [
           'Processed_strain (mm/mm)',
           'Processed_strain (%)',
           'Raw_stress (MPa)',
           'Processed_stress (MPa)',
+          'True_strain_mm_mm',
+          'True_stress_MPa',
         ];
 
   const lines: string[] = [header.join(sep)];
   const count = result.processedSeries.x.length;
+  const utsIdx = findPeakIndex(result.processedSeries.y);
 
   for (let i = 0; i < count; i += 1) {
     const strainMmMm = result.processedSeries.x[i];
@@ -88,12 +109,23 @@ export function buildProcessedDataCsv(
     const rawStress = result.rawSeries.y[i] ?? result.processedSeries.y[i];
     const procStress = result.processedSeries.y[i];
 
+    const hasTruePoint =
+      i <= utsIdx && strainMmMm >= 0 && 1 + strainMmMm > 0;
+    const trueStrainStr = hasTruePoint
+      ? formatCsvNumber(Math.log(1 + strainMmMm), 6, locale)
+      : '';
+    const trueStressStr = hasTruePoint
+      ? formatCsvNumber(procStress * (1 + strainMmMm), 4, locale)
+      : '';
+
     lines.push(
       [
         formatCsvNumber(strainMmMm, 6, locale),
         formatCsvNumber(strainPct, 4, locale),
         formatCsvNumber(rawStress, 4, locale),
         formatCsvNumber(procStress, 4, locale),
+        trueStrainStr,
+        trueStressStr,
       ].join(sep),
     );
   }
@@ -232,6 +264,72 @@ export function buildResultsSummaryCsv(
       'MJ/m³',
       isPt ? 'Regra dos trapézios (ε ≥ 0)' : 'Trapezoidal rule (ε ≥ 0)',
     ],
+    [
+      isPt ? 'Módulo de Resiliência' : 'Modulus of Resilience',
+      'U_r',
+      result.resilienceMJm3 !== null
+        ? formatCsvNumber(result.resilienceMJm3, 6, locale)
+        : isPt
+          ? 'Não atingido (frágil)'
+          : 'Not reached (brittle)',
+      '',
+      result.resilienceMJm3 !== null ? 'MJ/m³' : '-',
+      isPt ? 'Expressão elástica σ_0,2² / (2E)' : 'Elastic expression σ_0.2² / (2E)',
+    ],
+    [
+      isPt ? 'Tensão Verdadeira no UTS' : 'True Stress at UTS',
+      'σ_v,UTS',
+      formatCsvNumber(result.trueUtsMPa, 4, locale),
+      '',
+      'MPa',
+      isPt ? 'Limite até o início da estricção' : 'Limit at necking onset',
+    ],
+    [
+      isPt ? 'Deformação Verdadeira Uniforme' : 'True Uniform Strain',
+      'ε_v,u',
+      formatCsvNumber(result.trueUniformStrain, 6, locale),
+      '',
+      'mm/mm',
+      isPt ? 'ln(1 + ε_u)' : 'ln(1 + ε_u)',
+    ],
+    [
+      isPt ? 'Coeficiente de Resistência (Hollomon)' : 'Strength Coefficient (Hollomon)',
+      'K',
+      result.hollomonFit !== null
+        ? formatCsvNumber(result.hollomonFit.kMPa, 4, locale)
+        : 'N/A',
+      '',
+      result.hollomonFit !== null ? 'MPa' : '-',
+      result.hollomonFit !== null
+        ? `ASTM E646 [${formatCsvNumber(result.hollomonFit.trueStrainRange[0], 5, locale)}; ${formatCsvNumber(result.hollomonFit.trueStrainRange[1], 5, locale)}] (n_pts=${result.hollomonFit.pointCount})`
+        : isPt
+          ? 'Região plástica uniforme indisponível'
+          : 'Uniform plastic region unavailable',
+    ],
+    [
+      isPt ? 'Expoente de Encruamento (Hollomon)' : 'Strain-Hardening Exponent (Hollomon)',
+      'n',
+      result.hollomonFit !== null
+        ? formatCsvNumber(result.hollomonFit.n, 6, locale)
+        : 'N/A',
+      result.hollomonFit !== null
+        ? formatCsvNumber(result.hollomonFit.nStandardError, 6, locale)
+        : '',
+      result.hollomonFit !== null ? (isPt ? 'adimensional' : 'dimensionless') : '-',
+      isPt ? 'Regressão log–log (ASTM E646)' : 'Log–log regression (ASTM E646)',
+    ],
+    [
+      isPt ? 'R² do Ajuste de Hollomon' : 'Hollomon Fit R²',
+      'R²_Hollomon',
+      result.hollomonFit !== null
+        ? formatCsvNumber(result.hollomonFit.r2, 6, locale)
+        : 'N/A',
+      '',
+      '-',
+      result.hollomonFit !== null
+        ? `RMSE_log = ${formatCsvNumber(result.hollomonFit.rmseLog, 6, locale)}`
+        : '-',
+    ],
   ];
 
   const csvLines = [
@@ -240,6 +338,66 @@ export function buildResultsSummaryCsv(
   ];
 
   return `${prefix}${csvLines.join('\r\n')}\r\n`;
+}
+
+function buildSpecimenJsonFields(
+  result: TensileResult,
+  params: TensileParams,
+  meta?: ExportMeta,
+) {
+  return {
+    parameters: {
+      smoothing: params.smoothing,
+      toeCorrection: params.toeCorrection,
+      elasticRangeConfigured: params.elasticRange,
+      elasticRangeUsed: result.elasticFit.range,
+      yieldOffset: params.yieldOffset,
+      trimPostFracture: params.trimPostFracture,
+      postFractureDropPercent: params.postFractureDropPercent,
+      hollomonRangeConfigured: params.hollomonRange,
+    },
+    fitQuality: {
+      r2: result.elasticFit.r2,
+      rmseMPa: result.elasticFit.rmse,
+      slopeStandardErrorMPa: result.elasticFit.slopeStandardError,
+      slopeStandardErrorGPa: result.youngsModulusStdErrorGPa,
+      interceptMPa: result.elasticFit.intercept,
+      pointCount: result.elasticFit.pointCount,
+    },
+    results: {
+      youngsModulusMPa: result.youngsModulusMPa,
+      youngsModulusGPa: result.youngsModulusGPa,
+      youngsModulusStdErrorGPa: result.youngsModulusStdErrorGPa,
+      toeShiftStrain: result.toeShiftStrain,
+      yieldStrengthMPa: result.yieldStrengthMPa,
+      yieldStrain: result.yieldStrain,
+      utsMPa: result.utsMPa,
+      uniformStrain: result.uniformStrain,
+      fractureStressMPa: result.fractureStressMPa,
+      fractureStrain: result.fractureStrain,
+      toughnessMJm3: result.toughnessMJm3,
+      trimmedPostFracturePoints: result.trimmedPostFracturePoints,
+      resilienceMJm3: result.resilienceMJm3,
+      trueUtsMPa: result.trueUtsMPa,
+      trueUniformStrain: result.trueUniformStrain,
+      hollomonFit: result.hollomonFit
+        ? {
+            kMPa: result.hollomonFit.kMPa,
+            n: result.hollomonFit.n,
+            nStandardError: result.hollomonFit.nStandardError,
+            lnK: result.hollomonFit.lnK,
+            r2: result.hollomonFit.r2,
+            rmseLog: result.hollomonFit.rmseLog,
+            pointCount: result.hollomonFit.pointCount,
+            trueStrainRange: result.hollomonFit.trueStrainRange,
+          }
+        : null,
+    },
+    warnings: {
+      parser: meta?.parserWarnings ?? [],
+      analysis: result.warnings,
+    },
+  };
 }
 
 /**
@@ -263,39 +421,305 @@ export function buildResultsJson(
       inputMode: meta.inputMode,
       specimen: meta.specimen ?? null,
     },
-    parameters: {
-      smoothing: params.smoothing,
-      toeCorrection: params.toeCorrection,
-      elasticRangeConfigured: params.elasticRange,
-      elasticRangeUsed: result.elasticFit.range,
-      yieldOffset: params.yieldOffset,
-    },
-    fitQuality: {
-      r2: result.elasticFit.r2,
-      rmseMPa: result.elasticFit.rmse,
-      slopeStandardErrorMPa: result.elasticFit.slopeStandardError,
-      slopeStandardErrorGPa: result.youngsModulusStdErrorGPa,
-      interceptMPa: result.elasticFit.intercept,
-      pointCount: result.elasticFit.pointCount,
-    },
-    results: {
-      youngsModulusMPa: result.youngsModulusMPa,
-      youngsModulusGPa: result.youngsModulusGPa,
-      youngsModulusStdErrorGPa: result.youngsModulusStdErrorGPa,
-      toeShiftStrain: result.toeShiftStrain,
-      yieldStrengthMPa: result.yieldStrengthMPa,
-      yieldStrain: result.yieldStrain,
-      utsMPa: result.utsMPa,
-      uniformStrain: result.uniformStrain,
-      fractureStressMPa: result.fractureStressMPa,
-      fractureStrain: result.fractureStrain,
-      toughnessMJm3: result.toughnessMJm3,
-    },
-    warnings: {
-      parser: meta.parserWarnings ?? [],
-      analysis: result.warnings,
-    },
+    ...buildSpecimenJsonFields(result, params, meta),
     methodology: meta.methodology ?? null,
+  };
+
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+export interface BatchSpecimenExportItem {
+  id: string;
+  name: string;
+  fileName: string;
+  color?: string;
+  includeInStats: boolean;
+  params: TensileParams;
+  result: TensileResult;
+  meta?: ExportMeta;
+}
+
+export interface BatchDescriptiveSummary {
+  youngsModulusGPa: DescriptiveStats;
+  yieldStrengthMPa: DescriptiveStats;
+  utsMPa: DescriptiveStats;
+  uniformStrainPercent: DescriptiveStats;
+  fractureStrainPercent: DescriptiveStats;
+  resilienceMJm3: DescriptiveStats;
+  toughnessMJm3: DescriptiveStats;
+  hollomonKMPa: DescriptiveStats;
+  hollomonN: DescriptiveStats;
+}
+
+/**
+ * Consolida a estatística descritiva amostral de um lote de réplicas
+ * considerando exclusivamente as amostras com `includeInStats === true`.
+ */
+export function computeBatchDescriptiveSummary(
+  specimens: readonly BatchSpecimenExportItem[],
+): BatchDescriptiveSummary {
+  const included = specimens.filter((s) => s.includeInStats);
+  return {
+    youngsModulusGPa: computeDescriptiveStats(
+      included.map((s) => s.result.youngsModulusGPa),
+    ),
+    yieldStrengthMPa: computeDescriptiveStats(
+      included.map((s) => s.result.yieldStrengthMPa),
+    ),
+    utsMPa: computeDescriptiveStats(included.map((s) => s.result.utsMPa)),
+    uniformStrainPercent: computeDescriptiveStats(
+      included.map((s) => s.result.uniformStrain * 100),
+    ),
+    fractureStrainPercent: computeDescriptiveStats(
+      included.map((s) => s.result.fractureStrain * 100),
+    ),
+    resilienceMJm3: computeDescriptiveStats(
+      included.map((s) => s.result.resilienceMJm3),
+    ),
+    toughnessMJm3: computeDescriptiveStats(
+      included.map((s) => s.result.toughnessMJm3),
+    ),
+    hollomonKMPa: computeDescriptiveStats(
+      included.map((s) => s.result.hollomonFit?.kMPa ?? null),
+    ),
+    hollomonN: computeDescriptiveStats(
+      included.map((s) => s.result.hollomonFit?.n ?? null),
+    ),
+  };
+}
+
+function formatOptionalCsvNumber(
+  value: number | null | undefined,
+  decimals: number,
+  locale: CsvLocale,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return '';
+  }
+  return formatCsvNumber(value, decimals, locale);
+}
+
+/**
+ * Gera CSV comparativo de múltiplas amostras contendo tabela individual
+ * seguida pelo bloco de resumo estatístico (Média, DP n-1, CV%, Mín, Máx, n válido).
+ */
+export function buildReplicatesSummaryCsv(
+  specimens: readonly BatchSpecimenExportItem[],
+  options: { locale: CsvLocale },
+): string {
+  const { locale } = options;
+  const sep = locale === 'pt-BR' ? ';' : ',';
+  const prefix = locale === 'pt-BR' ? UTF8_BOM : '';
+  const isPt = locale === 'pt-BR';
+
+  const individualHeader = isPt
+    ? [
+        'Amostra',
+        'Arquivo',
+        'Incluida_Estatistica',
+        'E (GPa)',
+        'sigma_0,2 (MPa)',
+        'sigma_UTS (MPa)',
+        'eps_u (%)',
+        'eps_f (%)',
+        'U_r (MJ/m³)',
+        'U_T (MJ/m³)',
+        'K (MPa)',
+        'n',
+        'R2_Elastico',
+        'R2_Hollomon',
+      ]
+    : [
+        'Sample',
+        'File',
+        'Included_In_Stats',
+        'E (GPa)',
+        'sigma_0.2 (MPa)',
+        'sigma_UTS (MPa)',
+        'eps_u (%)',
+        'eps_f (%)',
+        'U_r (MJ/m³)',
+        'U_T (MJ/m³)',
+        'K (MPa)',
+        'n',
+        'R2_Elastic',
+        'R2_Hollomon',
+      ];
+
+  const individualRows = specimens.map((s) => {
+    const r = s.result;
+    return [
+      s.name,
+      s.fileName,
+      s.includeInStats ? (isPt ? 'Sim' : 'Yes') : isPt ? 'Não' : 'No',
+      formatCsvNumber(r.youngsModulusGPa, 4, locale),
+      formatOptionalCsvNumber(r.yieldStrengthMPa, 4, locale),
+      formatCsvNumber(r.utsMPa, 4, locale),
+      formatCsvNumber(r.uniformStrain * 100, 4, locale),
+      formatCsvNumber(r.fractureStrain * 100, 4, locale),
+      formatOptionalCsvNumber(r.resilienceMJm3, 6, locale),
+      formatCsvNumber(r.toughnessMJm3, 4, locale),
+      formatOptionalCsvNumber(r.hollomonFit?.kMPa, 4, locale),
+      formatOptionalCsvNumber(r.hollomonFit?.n, 6, locale),
+      formatCsvNumber(r.elasticFit.r2, 6, locale),
+      formatOptionalCsvNumber(r.hollomonFit?.r2, 6, locale),
+    ];
+  });
+
+  const statsSummary = computeBatchDescriptiveSummary(specimens);
+  const statsHeader = isPt
+    ? [
+        'Grandeza',
+        'Unidade',
+        'n válido',
+        'Média',
+        'Desvio-Padrão (n-1)',
+        'CV (%)',
+        'Mínimo',
+        'Máximo',
+      ]
+    : [
+        'Quantity',
+        'Unit',
+        'Valid n',
+        'Mean',
+        'Std Dev (n-1)',
+        'CV (%)',
+        'Min',
+        'Max',
+      ];
+
+  const statDefs: {
+    labelPt: string;
+    labelEn: string;
+    unit: string;
+    decimals: number;
+    stats: DescriptiveStats;
+  }[] = [
+    {
+      labelPt: 'Módulo de Elasticidade (E)',
+      labelEn: 'Elastic Modulus (E)',
+      unit: 'GPa',
+      decimals: 4,
+      stats: statsSummary.youngsModulusGPa,
+    },
+    {
+      labelPt: 'Tensão de Escoamento (σ_0,2)',
+      labelEn: 'Yield Strength (σ_0.2)',
+      unit: 'MPa',
+      decimals: 4,
+      stats: statsSummary.yieldStrengthMPa,
+    },
+    {
+      labelPt: 'Resistência à Tração (σ_UTS)',
+      labelEn: 'Ultimate Tensile Strength (σ_UTS)',
+      unit: 'MPa',
+      decimals: 4,
+      stats: statsSummary.utsMPa,
+    },
+    {
+      labelPt: 'Deformação Uniforme (ε_u)',
+      labelEn: 'Uniform Strain (ε_u)',
+      unit: '%',
+      decimals: 4,
+      stats: statsSummary.uniformStrainPercent,
+    },
+    {
+      labelPt: 'Deformação na Ruptura (ε_f)',
+      labelEn: 'Fracture Strain (ε_f)',
+      unit: '%',
+      decimals: 4,
+      stats: statsSummary.fractureStrainPercent,
+    },
+    {
+      labelPt: 'Módulo de Resiliência (U_r)',
+      labelEn: 'Modulus of Resilience (U_r)',
+      unit: 'MJ/m³',
+      decimals: 6,
+      stats: statsSummary.resilienceMJm3,
+    },
+    {
+      labelPt: 'Módulo de Tenacidade (U_T)',
+      labelEn: 'Modulus of Toughness (U_T)',
+      unit: 'MJ/m³',
+      decimals: 4,
+      stats: statsSummary.toughnessMJm3,
+    },
+    {
+      labelPt: 'Coeficiente de Resistência (K)',
+      labelEn: 'Strength Coefficient (K)',
+      unit: 'MPa',
+      decimals: 4,
+      stats: statsSummary.hollomonKMPa,
+    },
+    {
+      labelPt: 'Expoente de Encruamento (n)',
+      labelEn: 'Strain-Hardening Exponent (n)',
+      unit: isPt ? 'adimensional' : 'dimensionless',
+      decimals: 6,
+      stats: statsSummary.hollomonN,
+    },
+  ];
+
+  const statsRows = statDefs.map((def) => [
+    isPt ? def.labelPt : def.labelEn,
+    def.unit,
+    String(def.stats.count),
+    formatOptionalCsvNumber(def.stats.mean, def.decimals, locale),
+    formatOptionalCsvNumber(def.stats.sampleStdDev, def.decimals, locale),
+    formatOptionalCsvNumber(def.stats.cvPercent, 2, locale),
+    formatOptionalCsvNumber(def.stats.min, def.decimals, locale),
+    formatOptionalCsvNumber(def.stats.max, def.decimals, locale),
+  ]);
+
+  const encodeRow = (row: readonly string[]) =>
+    row.map((cell) => escapeCsvField(cell, sep)).join(sep);
+
+  const lines = [
+    encodeRow(individualHeader),
+    ...individualRows.map(encodeRow),
+    '',
+    encodeRow(statsHeader),
+    ...statsRows.map(encodeRow),
+  ];
+
+  return `${prefix}${lines.join('\r\n')}\r\n`;
+}
+
+/**
+ * Gera relatório JSON consolidado para um lote de amostras e suas estatísticas descritivas.
+ */
+export function buildBatchResultsJson(
+  specimens: readonly BatchSpecimenExportItem[],
+  options?: { exportedAt?: string },
+): string {
+  const statistics = computeBatchDescriptiveSummary(specimens);
+  const payload = {
+    schemaVersion: '1.1.0',
+    application: 'PlotMat',
+    exportedAt: options?.exportedAt ?? new Date().toISOString(),
+    specimenCount: specimens.length,
+    includedInStatsCount: specimens.filter((s) => s.includeInStats).length,
+    specimens: specimens.map((s) => ({
+      id: s.id,
+      name: s.name,
+      fileName: s.fileName,
+      color: s.color ?? null,
+      includeInStats: s.includeInStats,
+      metadata: s.meta
+        ? {
+            fileName: s.meta.fileName,
+            sampleName: s.meta.sampleName,
+            encoding: s.meta.encoding,
+            techniqueId: s.meta.techniqueId,
+            techniqueName: s.meta.techniqueName,
+            inputMode: s.meta.inputMode,
+            specimen: s.meta.specimen ?? null,
+          }
+        : null,
+      ...buildSpecimenJsonFields(s.result, s.params, s.meta),
+    })),
+    statistics,
   };
 
   return `${JSON.stringify(payload, null, 2)}\n`;
@@ -333,6 +757,28 @@ export function exportResultsJsonFile(
   fileName: string,
 ): void {
   const json = buildResultsJson(result, params, meta);
+  const finalName = fileName.endsWith('.json') ? fileName : `${fileName}.json`;
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  triggerBlobDownload(blob, finalName);
+}
+
+export function exportReplicatesSummaryCsvFile(
+  specimens: readonly BatchSpecimenExportItem[],
+  options: { locale: CsvLocale; fileName: string },
+): void {
+  const csv = buildReplicatesSummaryCsv(specimens, { locale: options.locale });
+  const finalName = options.fileName.endsWith('.csv')
+    ? options.fileName
+    : `${options.fileName}.csv`;
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  triggerBlobDownload(blob, finalName);
+}
+
+export function exportBatchResultsJsonFile(
+  specimens: readonly BatchSpecimenExportItem[],
+  fileName: string,
+): void {
+  const json = buildBatchResultsJson(specimens);
   const finalName = fileName.endsWith('.json') ? fileName : `${fileName}.json`;
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
   triggerBlobDownload(blob, finalName);

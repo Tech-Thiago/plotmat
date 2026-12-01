@@ -13,6 +13,10 @@ export {
   type TensileMappingState,
 } from './ColumnMappingPanel.tsx';
 export { TreatmentPanel, type TreatmentPanelProps } from './TreatmentPanel.tsx';
+export {
+  SpecimensListPanel,
+  type SpecimensListPanelProps,
+} from './SpecimensListPanel.tsx';
 export { WelcomeLanding, type WelcomeLandingProps } from './WelcomeLanding.tsx';
 export { guessTensileMapping, type GuessedTensileMapping } from './columnGuessing.ts';
 export {

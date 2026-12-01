@@ -14,6 +14,9 @@ const SYMBOL_TO_LATEX: Record<string, string> = {
   epsilon: '\\varepsilon',
   sigma_y: '\\sigma_y',
   sigma_UTS: '\\sigma_{\\text{UTS}}',
+  sigma_v: '\\sigma_v',
+  epsilon_v: '\\varepsilon_v',
+  U_r: 'U_r',
   U_T: 'U_T',
   lambda: '\\lambda',
 };

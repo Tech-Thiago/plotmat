@@ -1,7 +1,15 @@
 export {
+  HollomonDiagnosticsSvg,
+  type HollomonDiagnosticsSvgProps,
+} from './HollomonDiagnosticsSvg.tsx';
+export {
   MethodologyPanel,
   type MethodologyPanelProps,
 } from './MethodologyPanel.tsx';
+export {
+  ReplicatesStatsPanel,
+  type ReplicatesStatsPanelProps,
+} from './ReplicatesStatsPanel.tsx';
 export {
   ResidualsPlotSvg,
   type ResidualsPlotSvgProps,

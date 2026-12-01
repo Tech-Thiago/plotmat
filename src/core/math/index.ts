@@ -5,3 +5,7 @@ export {
   findLineCurveIntersection,
   type LineCurveIntersection,
 } from './intersection.ts';
+export {
+  computeDescriptiveStats,
+  type DescriptiveStats,
+} from './statistics.ts';

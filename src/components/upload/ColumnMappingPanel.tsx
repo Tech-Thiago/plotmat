@@ -33,6 +33,7 @@ export interface ColumnMappingPanelProps {
 export interface SpecimenGeometryPanelProps {
   mapping: TensileMappingState;
   onChangeMapping: (next: TensileMappingState) => void;
+  onApplyToAll?: () => void;
 }
 
 function tryComputeAreaMm2(geometry: CrossSectionGeometry): number | null {
@@ -257,12 +258,24 @@ export function ColumnMappingPanel({
 export function SpecimenGeometryPanel({
   mapping,
   onChangeMapping,
+  onApplyToAll,
 }: SpecimenGeometryPanelProps) {
   if (mapping.inputMode === 'stress-strain') {
     return (
-      <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-        Modo <strong className="font-semibold text-slate-800 dark:text-slate-100">Tensão × Deformação</strong> ativo: os vetores já estão normalizados e não exigem dimensões de L₀ ou A₀.
-      </p>
+      <div className="space-y-2.5">
+        <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+          Modo <strong className="font-semibold text-slate-800 dark:text-slate-100">Tensão × Deformação</strong> ativo: os vetores já estão normalizados e não exigem dimensões de L₀ ou A₀.
+        </p>
+        {onApplyToAll && (
+          <button
+            type="button"
+            onClick={onApplyToAll}
+            className="w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            Aplicar a todas as amostras
+          </button>
+        )}
+      </div>
     );
   }
 
@@ -518,6 +531,16 @@ export function SpecimenGeometryPanel({
             : 'Inválida'}
         </strong>
       </div>
+
+      {onApplyToAll && (
+        <button
+          type="button"
+          onClick={onApplyToAll}
+          className="w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          Aplicar a todas as amostras
+        </button>
+      )}
     </div>
   );
 }

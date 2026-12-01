@@ -5,6 +5,7 @@ export interface DecimalInputProps {
   id?: string;
   value: number | null;
   onValueChange: (nextValue: number) => void;
+  onClear?: () => void;
   decimals?: number;
   placeholder?: string;
   disabled?: boolean;
@@ -20,6 +21,7 @@ export function DecimalInput({
   id,
   value,
   onValueChange,
+  onClear,
   decimals = 4,
   placeholder,
   disabled = false,
@@ -39,6 +41,10 @@ export function DecimalInput({
 
   const handleChange = (nextRaw: string) => {
     setDraft(nextRaw);
+    if (nextRaw.trim() === '') {
+      onClear?.();
+      return;
+    }
     const parsed = parseLocaleNumber(nextRaw);
     if (parsed !== null) {
       onValueChange(parsed);
@@ -47,6 +53,11 @@ export function DecimalInput({
 
   const handleBlur = () => {
     setFocused(false);
+    if (draft.trim() === '' && onClear) {
+      onClear();
+      setDraft('');
+      return;
+    }
     const parsed = parseLocaleNumber(draft);
     if (parsed !== null) {
       onValueChange(parsed);

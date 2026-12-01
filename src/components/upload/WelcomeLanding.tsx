@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { SAMPLE_DATASETS, type SampleDatasetPreset } from './sampleDatasets.ts';
 
 export interface WelcomeLandingProps {
-  onFileLoaded: (fileName: string, buffer: ArrayBuffer) => void;
+  onFilesSelected: (files: File[]) => void;
   onSelectSample: (preset: SampleDatasetPreset) => void;
 }
 
@@ -11,16 +11,15 @@ export interface WelcomeLandingProps {
  * Estado inicial limpo e centralizado quando nenhum arquivo foi carregado ainda.
  */
 export function WelcomeLanding({
-  onFileLoaded,
+  onFilesSelected,
   onSelectSample,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  const readFile = async (file: File | undefined) => {
-    if (!file) return;
-    const buffer = await file.arrayBuffer();
-    onFileLoaded(file.name, buffer);
+  const handleFileList = (fileList: FileList | null | undefined) => {
+    if (!fileList || fileList.length === 0) return;
+    onFilesSelected(Array.from(fileList));
   };
 
   return (
@@ -67,7 +66,7 @@ export function WelcomeLanding({
           onDrop={(e) => {
             e.preventDefault();
             setIsDragging(false);
-            void readFile(e.dataTransfer.files?.[0]);
+            handleFileList(e.dataTransfer.files);
           }}
           className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-12 text-center transition-all ${
             isDragging
@@ -79,18 +78,19 @@ export function WelcomeLanding({
             <Upload className="h-5 w-5 text-blue-600 dark:text-sky-400" aria-hidden="true" />
           </div>
           <p className="mt-3 text-base font-semibold text-slate-900 dark:text-slate-100">
-            Arraste o arquivo .csv ou .txt aqui, ou clique para selecionar
+            Arraste um ou mais arquivos .csv ou .txt aqui, ou clique para selecionar
           </p>
           <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-            Detecção automática de UTF-8 / Windows-1252, delimitadores, separador decimal, metadados e unidades
+            Suporte a múltiplas réplicas simultâneas, detecção automática de UTF-8 / Windows-1252, delimitadores, metadados e unidades
           </p>
           <input
             ref={inputRef}
             type="file"
+            multiple
             accept=".csv,.txt,text/csv,text/plain"
             className="hidden"
             onChange={(e) => {
-              void readFile(e.target.files?.[0]);
+              handleFileList(e.target.files);
               e.target.value = '';
             }}
           />
@@ -103,7 +103,7 @@ export function WelcomeLanding({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {SAMPLE_DATASETS.map((preset) => (
               <button
                 key={preset.id}

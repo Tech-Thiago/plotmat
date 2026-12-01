@@ -9,42 +9,39 @@ import {
   Upload,
 } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  inspectRawFile,
-  parseTabularData,
-  type RawInput,
-} from './core/parser/index.ts';
 import type { AnalysisWarning } from './core/types/index.ts';
 import {
   computeCrossSectionAreaMm2,
   validateGaugeLengthMm,
-  type ForceUnit,
-  type LengthUnit,
-  type StrainUnit,
-  type StressUnit,
 } from './core/units/index.ts';
-import type { ExportMeta } from './core/export/index.ts';
+import type {
+  BatchSpecimenExportItem,
+  ExportMeta,
+} from './core/export/index.ts';
 import { listTechniques } from './modules/registry.ts';
-import {
-  defaultTensileParams,
-  tensileModule,
-  type TensileInput,
-  type TensileParams,
-  type TensileResult,
-} from './modules/tensile/index.ts';
+import { tensileModule } from './modules/tensile/index.ts';
 import { useTheme } from './hooks/useTheme.ts';
+import {
+  useTensileWorkspace,
+  type SpecimenSession,
+} from './hooks/useTensileWorkspace.ts';
 import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
-  type PublicationPlotConfig,
+  type PublicationPlotConfig as ExportFigureConfig,
 } from './components/export/index.ts';
 import {
+  DEFAULT_PUBLICATION_PLOT_CONFIG,
   PlotToolbar,
   TensilePlotSvg,
   type PlotDisplayOptions,
+  type PlotSeriesEntry,
+  type PublicationPlotConfig,
 } from './components/plot/index.ts';
 import {
+  HollomonDiagnosticsSvg,
   MethodologyPanel,
+  ReplicatesStatsPanel,
   ResidualsPlotSvg,
   ResultsSummary,
   WarningsPanel,
@@ -53,46 +50,13 @@ import {
   ColumnMappingPanel,
   RawPreviewDrawer,
   SpecimenGeometryPanel,
+  SpecimensListPanel,
   TreatmentPanel,
   WelcomeLanding,
-  guessTensileMapping,
-  type ParserOverrideState,
   type SampleDatasetPreset,
-  type TensileMappingState,
 } from './components/upload/index.ts';
 
-interface DataSourceState {
-  fileName: string;
-  data: RawInput;
-}
-
-type BottomTabId = 'diagnostics' | 'export' | 'methodology';
-
-const DEFAULT_MAPPING: TensileMappingState = {
-  sampleName: '',
-  inputMode: 'stress-strain',
-  xColIndex: 0,
-  yColIndex: 1,
-  xUnit: 'mm/mm',
-  yUnit: 'MPa',
-  gaugeLength: 50,
-  gaugeLengthUnit: 'mm',
-  geometry: { type: 'rectangular', width: 12.5, thickness: 3.0, unit: 'mm' },
-};
-
-function buildMappingFromPreset(preset: SampleDatasetPreset): TensileMappingState {
-  return {
-    sampleName: preset.sampleName,
-    inputMode: preset.inputMode,
-    xColIndex: preset.xColumnHint,
-    yColIndex: preset.yColumnHint,
-    xUnit: preset.xUnit,
-    yUnit: preset.yUnit,
-    gaugeLength: preset.gaugeLength,
-    gaugeLengthUnit: preset.gaugeLengthUnit,
-    geometry: preset.geometry,
-  };
-}
+type BottomTabId = 'diagnostics' | 'comparison' | 'export' | 'methodology';
 
 interface SidebarSectionProps {
   title: string;
@@ -138,6 +102,48 @@ function SidebarSection({
   );
 }
 
+function buildExportMetaForSpecimen(specimen: SpecimenSession): ExportMeta {
+  const { parsedTable, mapping } = specimen;
+  let areaMm2: number | undefined;
+  let gaugeLengthMm: number | undefined;
+  if (mapping.inputMode === 'force-displacement') {
+    try {
+      areaMm2 = computeCrossSectionAreaMm2(mapping.geometry);
+    } catch {
+      areaMm2 = undefined;
+    }
+    try {
+      gaugeLengthMm = validateGaugeLengthMm(
+        mapping.gaugeLength,
+        mapping.gaugeLengthUnit,
+      );
+    } catch {
+      gaugeLengthMm = undefined;
+    }
+  }
+
+  return {
+    fileName: parsedTable.fileName,
+    sampleName: specimen.name || parsedTable.fileName,
+    encoding: parsedTable.encoding,
+    techniqueId: tensileModule.id,
+    techniqueName: tensileModule.name,
+    inputMode: mapping.inputMode,
+    specimen:
+      mapping.inputMode === 'force-displacement'
+        ? {
+            gaugeLength: mapping.gaugeLength,
+            gaugeLengthUnit: mapping.gaugeLengthUnit,
+            gaugeLengthMm,
+            geometry: mapping.geometry,
+            crossSectionAreaMm2: areaMm2,
+          }
+        : undefined,
+    parserWarnings: parsedTable.warnings,
+    methodology: tensileModule.methodology,
+  };
+}
+
 export function App() {
   const { isDark, toggleTheme } = useTheme();
   const techniques = useMemo(() => listTechniques(), []);
@@ -148,10 +154,9 @@ export function App() {
   const svgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
 
-  const [source, setSource] = useState<DataSourceState | null>(null);
-  const [parserOverrides, setParserOverrides] = useState<ParserOverrideState>({});
-  const [mapping, setMapping] = useState<TensileMappingState>(DEFAULT_MAPPING);
-  const [params, setParams] = useState<TensileParams>(defaultTensileParams);
+  const workspace = useTensileWorkspace();
+  const { specimens, activeSpecimen } = workspace;
+
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>({
     strainUnit: 'mm/mm',
     showGrid: true,
@@ -162,192 +167,94 @@ export function App() {
     showDataPoints: false,
     showElasticInset: false,
     insetPosition: 'bottom-right',
+    showTrueCurve: false,
+    showHollomonFit: false,
   });
   const [publicationConfig, setPublicationConfig] =
-    useState<PublicationPlotConfig>(DEFAULT_PUBLICATION_CONFIG);
+    useState<ExportFigureConfig>(DEFAULT_PUBLICATION_CONFIG);
+  const [finePublicationConfig, setFinePublicationConfig] =
+    useState<PublicationPlotConfig>(DEFAULT_PUBLICATION_PLOT_CONFIG);
   const [brushNotice, setBrushNotice] = useState<AnalysisWarning | null>(null);
   const [activeTab, setActiveTab] = useState<BottomTabId>('diagnostics');
 
-  const rawPreview = useMemo(
-    () =>
-      source
-        ? inspectRawFile(source.data, { fileName: source.fileName })
-        : null,
-    [source],
-  );
-
-  const parsedTable = useMemo(
-    () =>
-      source
-        ? parseTabularData(source.data, {
-            fileName: source.fileName,
-            delimiter: parserOverrides.delimiter,
-            decimalSeparator: parserOverrides.decimalSeparator,
-            dataStartRowIndex: parserOverrides.dataStartRowIndex,
-          })
-        : null,
-    [source, parserOverrides],
-  );
-
-  const columnCount = parsedTable?.columns.length ?? 0;
-  const effectiveXIndex = mapping.xColIndex < columnCount ? mapping.xColIndex : 0;
-  const effectiveYIndex =
-    mapping.yColIndex < columnCount
-      ? mapping.yColIndex
-      : Math.min(1, Math.max(0, columnCount - 1));
-
-  const effectiveMapping: TensileMappingState = useMemo(
-    () => ({
-      ...mapping,
-      xColIndex: effectiveXIndex,
-      yColIndex: effectiveYIndex,
-    }),
-    [mapping, effectiveXIndex, effectiveYIndex],
-  );
-
-  const { tensileResult, computeError } = useMemo<{
-    tensileResult: TensileResult | null;
-    computeError: AnalysisWarning | null;
-  }>(() => {
-    if (!parsedTable || !source) {
-      return { tensileResult: null, computeError: null };
-    }
-    if (parsedTable.rowCount < 3 || parsedTable.columns.length === 0) {
-      return {
-        tensileResult: null,
-        computeError: {
-          level: 'error',
-          code: 'INSUFFICIENT_DATA_ROWS',
-          message:
-            'São necessárias pelo menos 3 linhas numéricas válidas para executar a análise.',
-        },
-      };
-    }
-
-    const xCol = parsedTable.columns[effectiveXIndex];
-    const yCol = parsedTable.columns[effectiveYIndex];
-    if (!xCol || !yCol) {
-      return {
-        tensileResult: null,
-        computeError: {
-          level: 'error',
-          code: 'INVALID_COLUMN_MAPPING',
-          message: 'Selecione colunas válidas para os eixos X e Y.',
-        },
-      };
-    }
-
-    const tensileInput: TensileInput =
-      effectiveMapping.inputMode === 'force-displacement'
-        ? {
-            inputMode: 'force-displacement',
-            rawX: xCol.values,
-            rawY: yCol.values,
-            xUnit: effectiveMapping.xUnit as LengthUnit,
-            yUnit: effectiveMapping.yUnit as ForceUnit,
-            specimen: {
-              gaugeLength: effectiveMapping.gaugeLength,
-              gaugeLengthUnit: effectiveMapping.gaugeLengthUnit,
-              geometry: effectiveMapping.geometry,
-            },
-            sampleName: effectiveMapping.sampleName.trim() || source.fileName,
-          }
-        : {
-            inputMode: 'stress-strain',
-            rawX: xCol.values,
-            rawY: yCol.values,
-            xUnit: effectiveMapping.xUnit as StrainUnit,
-            yUnit: effectiveMapping.yUnit as StressUnit,
-            sampleName: effectiveMapping.sampleName.trim() || source.fileName,
-          };
-
-    try {
-      const result = tensileModule.compute(tensileInput, params);
-      return { tensileResult: result, computeError: null };
-    } catch (err) {
-      return {
-        tensileResult: null,
-        computeError: {
-          level: 'error',
-          code: 'COMPUTATION_ERROR',
-          message:
-            err instanceof Error
-              ? err.message
-              : 'Erro inesperado durante o cálculo mecânico.',
-        },
-      };
-    }
-  }, [parsedTable, source, effectiveXIndex, effectiveYIndex, effectiveMapping, params]);
+  const tensileResult = activeSpecimen?.result ?? null;
 
   const combinedWarnings = useMemo<AnalysisWarning[]>(() => {
-    const list: AnalysisWarning[] = [...(parsedTable?.warnings ?? [])];
-    if (tensileResult) {
-      list.push(...tensileResult.warnings);
+    if (!activeSpecimen) return [];
+    const list: AnalysisWarning[] = [...activeSpecimen.parsedTable.warnings];
+    if (activeSpecimen.result) {
+      list.push(...activeSpecimen.result.warnings);
     }
     if (brushNotice) {
       list.push(brushNotice);
     }
-    if (computeError) {
-      list.push(computeError);
+    if (activeSpecimen.computeError) {
+      list.push({
+        level: 'error',
+        code: 'COMPUTATION_ERROR',
+        message: activeSpecimen.computeError,
+      });
     }
     return list;
-  }, [parsedTable?.warnings, tensileResult, brushNotice, computeError]);
+  }, [activeSpecimen, brushNotice]);
 
-  const handleFileLoaded = (fileName: string, buffer: ArrayBuffer) => {
-    setSource({ fileName, data: buffer });
-    setParserOverrides({});
+  const handleFilesAdded = async (files: File[]) => {
+    const wasEmpty = specimens.length === 0;
+    const added = await workspace.addFiles(files);
+    if (added.length === 0) return;
     setBrushNotice(null);
-    setParams({ ...defaultTensileParams });
 
-    const table = parseTabularData(buffer, { fileName });
-    const guessed = guessTensileMapping(table);
-    const cleanSampleName = fileName.replace(/\.[^.]+$/, '');
-    setMapping((prev) => ({
-      ...prev,
-      sampleName: cleanSampleName,
-      inputMode: guessed.inputMode,
-      xColIndex: guessed.xColIndex,
-      yColIndex: guessed.yColIndex,
-      xUnit: guessed.xUnit,
-      yUnit: guessed.yUnit,
-    }));
-    setPublicationConfig((prev) => ({ ...prev, title: cleanSampleName }));
-    setDisplayOptions((prev) => ({
-      ...prev,
-      strainUnit: guessed.xUnit === '%' ? '%' : 'mm/mm',
-    }));
+    if (wasEmpty) {
+      const first = added[0];
+      setPublicationConfig((prev) => ({
+        ...prev,
+        title:
+          added.length > 1 ? 'Ensaio de Tração — Comparativo' : first.name,
+      }));
+      setDisplayOptions((prev) => ({
+        ...prev,
+        strainUnit: first.mapping.xUnit === '%' ? '%' : 'mm/mm',
+      }));
+    }
   };
 
   const handleSelectSample = (preset: SampleDatasetPreset) => {
-    setSource({ fileName: preset.fileName, data: preset.rawText });
-    setParserOverrides({});
+    const created = workspace.loadPreset(preset);
     setBrushNotice(null);
-    setMapping(buildMappingFromPreset(preset));
-    setPublicationConfig((prev) => ({ ...prev, title: preset.sampleName }));
-    setParams({
-      ...defaultTensileParams,
-      ...preset.recommendedParams,
-    });
+    setPublicationConfig((prev) => ({
+      ...prev,
+      title:
+        created.length > 1
+          ? preset.shortLabel
+          : (created[0]?.name ?? preset.sampleName),
+    }));
     setDisplayOptions((prev) => ({
       ...prev,
       strainUnit: preset.xUnit === '%' ? '%' : 'mm/mm',
     }));
+    if (created.length > 1) {
+      setActiveTab('comparison');
+    }
   };
 
   const handleChangeDisplayElasticRange = (
     nextDisplayRange: [number, number] | null,
   ) => {
+    if (!activeSpecimen) return;
     setBrushNotice(null);
     if (nextDisplayRange === null) {
-      setParams((prev) => ({ ...prev, elasticRange: null }));
+      workspace.updateSpecimenParams(activeSpecimen.id, {
+        ...activeSpecimen.params,
+        elasticRange: null,
+      });
       return;
     }
 
     const rMin = Math.min(nextDisplayRange[0], nextDisplayRange[1]);
     const rMax = Math.max(nextDisplayRange[0], nextDisplayRange[1]);
 
-    if (tensileResult) {
-      const countInRange = tensileResult.processedSeries.x.filter(
+    if (activeSpecimen.result) {
+      const countInRange = activeSpecimen.result.processedSeries.x.filter(
         (x) => x >= rMin && x <= rMax,
       ).length;
       if (countInRange < 3) {
@@ -362,62 +269,69 @@ export function App() {
     }
 
     const shift =
-      params.toeCorrection && tensileResult ? tensileResult.toeShiftStrain : 0;
+      activeSpecimen.params.toeCorrection && activeSpecimen.result
+        ? activeSpecimen.result.toeShiftStrain
+        : 0;
 
-    setParams((prev) => ({
-      ...prev,
+    workspace.updateSpecimenParams(activeSpecimen.id, {
+      ...activeSpecimen.params,
       elasticRange: [rMin + shift, rMax + shift],
-    }));
+    });
   };
 
-  const displayElasticRangeMmMm: [number, number] | null = tensileResult
-    ? tensileResult.elasticFit.range
-    : params.elasticRange;
+  const displayElasticRangeMmMm: [number, number] | null = activeSpecimen
+    ? (activeSpecimen.result?.elasticFit.range ??
+      activeSpecimen.params.elasticRange)
+    : null;
 
-  const exportMeta: ExportMeta | null = useMemo(() => {
-    if (!parsedTable) return null;
-    let areaMm2: number | undefined;
-    let gaugeLengthMm: number | undefined;
-    if (effectiveMapping.inputMode === 'force-displacement') {
-      try {
-        areaMm2 = computeCrossSectionAreaMm2(effectiveMapping.geometry);
-      } catch {
-        areaMm2 = undefined;
-      }
-      try {
-        gaugeLengthMm = validateGaugeLengthMm(
-          effectiveMapping.gaugeLength,
-          effectiveMapping.gaugeLengthUnit,
-        );
-      } catch {
-        gaugeLengthMm = undefined;
-      }
-    }
+  const exportMeta: ExportMeta | null = useMemo(
+    () => (activeSpecimen ? buildExportMetaForSpecimen(activeSpecimen) : null),
+    [activeSpecimen],
+  );
 
-    return {
-      fileName: parsedTable.fileName,
-      sampleName: effectiveMapping.sampleName.trim() || parsedTable.fileName,
-      encoding: parsedTable.encoding,
-      techniqueId: tensileModule.id,
-      techniqueName: tensileModule.name,
-      inputMode: effectiveMapping.inputMode,
-      specimen:
-        effectiveMapping.inputMode === 'force-displacement'
-          ? {
-              gaugeLength: effectiveMapping.gaugeLength,
-              gaugeLengthUnit: effectiveMapping.gaugeLengthUnit,
-              gaugeLengthMm,
-              geometry: effectiveMapping.geometry,
-              crossSectionAreaMm2: areaMm2,
-            }
-          : undefined,
-      parserWarnings: parsedTable.warnings,
-      methodology: tensileModule.methodology,
-    };
-  }, [parsedTable, effectiveMapping]);
+  const visiblePlotSeries: PlotSeriesEntry[] = useMemo(
+    () =>
+      specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === activeSpecimen?.id,
+        })),
+    [specimens, activeSpecimen?.id],
+  );
 
-  const hasRawBackgroundAvailable =
-    params.smoothing.enabled || params.toeCorrection;
+  const batchSpecimens: BatchSpecimenExportItem[] = useMemo(
+    () =>
+      specimens
+        .filter((s) => s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          fileName: s.fileName,
+          color: s.color,
+          includeInStats: s.includeInStats,
+          params: s.params,
+          result: s.result!,
+          meta: buildExportMetaForSpecimen(s),
+        })),
+    [specimens],
+  );
+
+  const includedStatsCount = useMemo(
+    () => specimens.filter((s) => s.includeInStats && s.result !== null).length,
+    [specimens],
+  );
+
+  const hasRawBackgroundAvailable = Boolean(
+    activeSpecimen &&
+      (activeSpecimen.params.smoothing.enabled ||
+        activeSpecimen.params.toeCorrection),
+  );
+
+  const plotResult = tensileResult ?? visiblePlotSeries[0]?.result ?? null;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0B0F19] dark:text-slate-100">
@@ -487,34 +401,57 @@ export function App() {
 
       {/* Conteúdo principal */}
       <main className="mx-auto max-w-[1440px] px-4 py-4">
-        {!source || !rawPreview || !parsedTable ? (
+        {!activeSpecimen ? (
           <WelcomeLanding
-            onFileLoaded={handleFileLoaded}
+            onFilesSelected={(files) => {
+              void handleFilesAdded(files);
+            }}
             onSelectSample={handleSelectSample}
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
             {/* Sidebar esquerda: controle compacto */}
             <aside className="space-y-3">
+              <SpecimensListPanel
+                specimens={specimens}
+                activeSpecimenId={activeSpecimen.id}
+                onSelect={(id) => {
+                  setBrushNotice(null);
+                  workspace.setActiveSpecimenId(id);
+                }}
+                onAddFiles={(files) => {
+                  void handleFilesAdded(files);
+                }}
+                onCycleColor={workspace.cycleSpecimenColor}
+                onRename={workspace.renameSpecimen}
+                onToggleVisible={workspace.toggleSpecimenVisibility}
+                onToggleIncludeInStats={workspace.toggleSpecimenIncludeInStats}
+                onRemove={workspace.removeSpecimen}
+              />
+
               <SidebarSection
                 title="Arquivo & Mapeamento"
-                badge={`${parsedTable.rowCount}×${parsedTable.columns.length}`}
+                badge={`${activeSpecimen.parsedTable.rowCount}×${activeSpecimen.parsedTable.columns.length}`}
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-[#1A2234]/70">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
-                        {parsedTable.fileName}
+                        {activeSpecimen.parsedTable.fileName}
                       </div>
                       <div className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
-                        {parsedTable.encoding} · {(rawPreview.fileSizeBytes / 1024).toFixed(1).replace('.', ',')} KB
+                        {activeSpecimen.parsedTable.encoding} ·{' '}
+                        {(activeSpecimen.rawPreview.fileSizeBytes / 1024)
+                          .toFixed(1)
+                          .replace('.', ',')}{' '}
+                        KB
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => filePickerRef.current?.click()}
-                        title="Carregar outro arquivo .csv ou .txt"
+                        title="Substituir o arquivo desta amostra"
                         className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
                       >
                         <Upload className="h-3.5 w-3.5" aria-hidden="true" />
@@ -522,7 +459,10 @@ export function App() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSource(null)}
+                        onClick={() => {
+                          setBrushNotice(null);
+                          workspace.clearSession();
+                        }}
                         title="Voltar à tela inicial e exemplos"
                         className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                       >
@@ -537,7 +477,12 @@ export function App() {
                           const file = e.target.files?.[0];
                           if (file) {
                             void file.arrayBuffer().then((buf) => {
-                              handleFileLoaded(file.name, buf);
+                              setBrushNotice(null);
+                              workspace.replaceSpecimenFile(
+                                activeSpecimen.id,
+                                file.name,
+                                buf,
+                              );
                             });
                           }
                           e.target.value = '';
@@ -547,20 +492,23 @@ export function App() {
                   </div>
 
                   <RawPreviewDrawer
-                    preview={rawPreview}
-                    overrides={parserOverrides}
+                    preview={activeSpecimen.rawPreview}
+                    overrides={activeSpecimen.parseOptions}
                     onChangeOverrides={(next) => {
                       setBrushNotice(null);
-                      setParserOverrides(next);
+                      workspace.updateSpecimenParseOptions(
+                        activeSpecimen.id,
+                        next,
+                      );
                     }}
                   />
 
                   <ColumnMappingPanel
-                    columns={parsedTable.columns}
-                    mapping={effectiveMapping}
+                    columns={activeSpecimen.parsedTable.columns}
+                    mapping={activeSpecimen.mapping}
                     onChangeMapping={(next) => {
                       setBrushNotice(null);
-                      setMapping(next);
+                      workspace.updateSpecimenMapping(activeSpecimen.id, next);
                     }}
                   />
                 </div>
@@ -569,43 +517,62 @@ export function App() {
               <SidebarSection
                 title="Geometria"
                 badge={
-                  effectiveMapping.inputMode === 'force-displacement'
+                  activeSpecimen.mapping.inputMode === 'force-displacement'
                     ? 'L₀ / A₀'
                     : 'Opcional'
                 }
-                defaultOpen={effectiveMapping.inputMode === 'force-displacement'}
+                defaultOpen={
+                  activeSpecimen.mapping.inputMode === 'force-displacement'
+                }
               >
                 <SpecimenGeometryPanel
-                  mapping={effectiveMapping}
+                  mapping={activeSpecimen.mapping}
                   onChangeMapping={(next) => {
                     setBrushNotice(null);
-                    setMapping(next);
+                    workspace.updateSpecimenMapping(activeSpecimen.id, next);
                   }}
+                  onApplyToAll={
+                    specimens.length >= 2
+                      ? () => workspace.applyGeometryToAll(activeSpecimen.id)
+                      : undefined
+                  }
                 />
               </SidebarSection>
 
               <SidebarSection title="Tratamento & Ajuste">
                 <TreatmentPanel
-                  params={params}
+                  params={activeSpecimen.params}
                   strainUnit={displayOptions.strainUnit}
                   displayElasticRangeMmMm={displayElasticRangeMmMm}
+                  displayHollomonRangeMmMm={
+                    activeSpecimen.params.hollomonRange ??
+                    tensileResult?.hollomonFit?.trueStrainRange ??
+                    null
+                  }
                   onChangeParams={(next) => {
                     setBrushNotice(null);
-                    setParams(next);
+                    workspace.updateSpecimenParams(activeSpecimen.id, next);
                   }}
                   onChangeDisplayElasticRange={handleChangeDisplayElasticRange}
+                  onApplyToAll={
+                    specimens.length >= 2
+                      ? () => workspace.applyTreatmentToAll(activeSpecimen.id)
+                      : undefined
+                  }
                 />
               </SidebarSection>
             </aside>
 
             {/* Bancada principal (direita) */}
             <div className="min-w-0 space-y-3.5">
-              {/* 1. Faixa superior de KPIs */}
+              {/* 1. Faixa superior de KPIs da amostra ativa */}
               {tensileResult && (
                 <ResultsSummary
                   result={tensileResult}
                   strainUnit={displayOptions.strainUnit}
-                  yieldOffset={params.yieldOffset}
+                  yieldOffset={activeSpecimen.params.yieldOffset}
+                  specimenName={activeSpecimen.name}
+                  smoothingEnabled={activeSpecimen.params.smoothing.enabled}
                 />
               )}
 
@@ -614,18 +581,23 @@ export function App() {
                 <PlotToolbar
                   displayOptions={displayOptions}
                   hasRawBackgroundAvailable={hasRawBackgroundAvailable}
+                  hasHollomonFit={Boolean(tensileResult?.hollomonFit)}
+                  publicationPlotConfig={finePublicationConfig}
                   onChangeDisplayOptions={setDisplayOptions}
+                  onChangePublicationPlotConfig={setFinePublicationConfig}
                 />
 
                 <div className="p-3 sm:p-4">
-                  {tensileResult ? (
+                  {plotResult && visiblePlotSeries.length > 0 ? (
                     <>
                       <div className="overflow-hidden rounded-md border border-slate-200 bg-white p-1.5 shadow-xs dark:border-slate-700/80">
                         <TensilePlotSvg
                           ref={svgRef}
-                          result={tensileResult}
-                          params={params}
+                          result={plotResult}
+                          params={activeSpecimen.params}
                           displayOptions={displayOptions}
+                          publicationPlotConfig={finePublicationConfig}
+                          series={visiblePlotSeries}
                           onElasticRangeBrush={handleChangeDisplayElasticRange}
                           title={publicationConfig.title}
                           legendLabel={publicationConfig.legendLabel}
@@ -639,13 +611,15 @@ export function App() {
                           Prévia fiel à exportação
                         </span>
                         <span>
-                          Arraste horizontalmente sobre o gráfico para ajustar o trecho elástico.
+                          Arraste horizontalmente sobre o gráfico para ajustar o trecho elástico da amostra ativa.
                         </span>
                       </div>
                     </>
                   ) : (
-                    <div className="flex h-72 items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50 text-sm text-slate-600 dark:border-slate-700 dark:bg-[#1A2234]/50 dark:text-slate-300">
-                      Não foi possível gerar o gráfico com os dados ou parâmetros atuais. Verifique os avisos na aba de Diagnóstico.
+                    <div className="flex h-72 items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-sm text-slate-600 dark:border-slate-700 dark:bg-[#1A2234]/50 dark:text-slate-300">
+                      {specimens.some((s) => s.result !== null)
+                        ? 'Nenhuma curva visível no momento. Ative o ícone de olho em pelo menos uma amostra na barra lateral.'
+                        : 'Não foi possível gerar o gráfico com os dados ou parâmetros atuais. Verifique os avisos na aba de Diagnóstico.'}
                     </div>
                   )}
                 </div>
@@ -663,6 +637,10 @@ export function App() {
                       {
                         id: 'diagnostics',
                         label: `Resíduos & Diagnóstico (${combinedWarnings.length})`,
+                      },
+                      {
+                        id: 'comparison',
+                        label: `Comparativo & Estatística (${includedStatsCount})`,
                       },
                       { id: 'export', label: 'Exportar' },
                       { id: 'methodology', label: 'Metodologia & Normas' },
@@ -690,18 +668,41 @@ export function App() {
 
                 <div className="p-4">
                   {activeTab === 'diagnostics' && (
-                    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-                      {tensileResult && (
-                        <ResidualsPlotSvg
-                          elasticFit={tensileResult.elasticFit}
-                          strainUnit={displayOptions.strainUnit}
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                        {tensileResult && (
+                          <ResidualsPlotSvg
+                            elasticFit={tensileResult.elasticFit}
+                            strainUnit={displayOptions.strainUnit}
+                            isDark={isDark}
+                          />
+                        )}
+                        <div className={tensileResult ? '' : 'xl:col-span-2'}>
+                          <WarningsPanel warnings={combinedWarnings} />
+                        </div>
+                      </div>
+
+                      {tensileResult?.hollomonFit && (
+                        <HollomonDiagnosticsSvg
+                          hollomonFit={tensileResult.hollomonFit}
                           isDark={isDark}
                         />
                       )}
-                      <div className={tensileResult ? '' : 'xl:col-span-2'}>
-                        <WarningsPanel warnings={combinedWarnings} />
-                      </div>
                     </div>
+                  )}
+
+                  {activeTab === 'comparison' && (
+                    <ReplicatesStatsPanel
+                      specimens={specimens}
+                      activeSpecimenId={activeSpecimen.id}
+                      onSelectSpecimen={(id) => {
+                        setBrushNotice(null);
+                        workspace.setActiveSpecimenId(id);
+                      }}
+                      onToggleIncludeInStats={
+                        workspace.toggleSpecimenIncludeInStats
+                      }
+                    />
                   )}
 
                   {activeTab === 'export' &&
@@ -709,14 +710,15 @@ export function App() {
                       <ExportPanel
                         svgRef={svgRef}
                         result={tensileResult}
-                        params={params}
+                        params={activeSpecimen.params}
                         meta={exportMeta}
+                        batchSpecimens={batchSpecimens}
                         config={publicationConfig}
                         onChangeConfig={setPublicationConfig}
                       />
                     ) : (
                       <p className="text-sm text-slate-600 dark:text-slate-300">
-                        Corrija os erros de entrada/parâmetros para habilitar a exportação da figura e dos dados.
+                        Corrija os erros de entrada/parâmetros da amostra ativa para habilitar a exportação da figura e dos dados.
                       </p>
                     ))}
 
