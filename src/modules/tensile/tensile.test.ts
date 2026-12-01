@@ -1,0 +1,353 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeCrossSectionAreaMm2,
+  STANDARD_GRAVITY,
+  toMPa,
+  toNewtons,
+} from '../../core/units/index.ts';
+import { computeTensile, defaultTensileParams } from './index.ts';
+
+describe('core/units — conversões e geometria de corpos de prova', () => {
+  it('converte força, comprimento, tensão, deformação e calcula áreas retangular, circular e direta', () => {
+    expect(toNewtons(2.5, 'kN')).toBe(2500);
+    expect(toNewtons(10, 'kgf')).toBeCloseTo(10 * STANDARD_GRAVITY, 10);
+    expect(toMPa(200, 'GPa')).toBe(200_000);
+
+    expect(
+      computeCrossSectionAreaMm2({
+        type: 'rectangular',
+        width: 1.25,
+        thickness: 0.3,
+        unit: 'cm',
+      }),
+    ).toBeCloseTo(37.5, 10);
+
+    expect(
+      computeCrossSectionAreaMm2({
+        type: 'circular',
+        diameter: 10,
+        unit: 'mm',
+      }),
+    ).toBeCloseTo(Math.PI * 25, 10);
+
+    expect(
+      computeCrossSectionAreaMm2({
+        type: 'direct',
+        area: 0.5,
+        unit: 'cm2',
+      }),
+    ).toBeCloseTo(50, 10);
+  });
+
+  it('rejeita dimensões ou áreas não positivas com mensagens em português', () => {
+    expect(() =>
+      computeCrossSectionAreaMm2({
+        type: 'rectangular',
+        width: 0,
+        thickness: 3,
+        unit: 'mm',
+      }),
+    ).toThrow(/maior que zero/);
+
+    expect(() =>
+      computeCrossSectionAreaMm2({
+        type: 'circular',
+        diameter: -5,
+        unit: 'mm',
+      }),
+    ).toThrow(/maior que zero/);
+
+    expect(() =>
+      computeTensile(
+        {
+          inputMode: 'force-displacement',
+          rawX: [0, 0.1, 0.2],
+          rawY: [0, 1, 2],
+          xUnit: 'mm',
+          yUnit: 'kN',
+          specimen: {
+            gaugeLength: 0,
+            gaugeLengthUnit: 'mm',
+            geometry: { type: 'direct', area: 25, unit: 'mm2' },
+          },
+        },
+        defaultTensileParams,
+      ),
+    ).toThrow(/Comprimento útil inicial/);
+  });
+});
+
+describe('modules/tensile — validação numérica científica', () => {
+  it('recupera solução analítica exata em curva sintética elasto-plástica bilinear (erro < 1e-6)', () => {
+    const E = 200_000; // 200 GPa em MPa
+    const sigmaP = 400; // MPa
+    const epsP = sigmaP / E; // 0.002
+    const Et = 5_000; // 5 GPa em MPa
+    const epsF = 0.05;
+
+    const strains: number[] = [];
+    for (let i = 0; i <= 20; i += 1) {
+      strains.push(Number((i * 0.0002).toFixed(6))); // 0 .. 0.0040 incluindo 0.0020
+    }
+    for (let i = 5; i <= 50; i += 1) {
+      strains.push(Number((i * 0.001).toFixed(6))); // 0.005 .. 0.050
+    }
+    const stresses = strains.map((eps) =>
+      eps <= epsP ? E * eps : sigmaP + Et * (eps - epsP),
+    );
+
+    const expectedYield = 16_000 / 39; // ~410.256410256 MPa
+    const expectedUts = 640; // MPa
+    const expectedToughness = 25.36; // MJ/m³
+
+    const result = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+        sampleName: 'Bilinear Sintético',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.002],
+      },
+    );
+
+    expect(Math.abs(result.youngsModulusGPa - 200) / 200).toBeLessThan(1e-6);
+    expect(result.yieldStrengthMPa).not.toBeNull();
+    expect(
+      Math.abs((result.yieldStrengthMPa ?? 0) - expectedYield) / expectedYield,
+    ).toBeLessThan(1e-6);
+    expect(Math.abs(result.utsMPa - expectedUts) / expectedUts).toBeLessThan(1e-6);
+    expect(
+      Math.abs(result.toughnessMJm3 - expectedToughness) / expectedToughness,
+    ).toBeLessThan(1e-6);
+    expect(result.uniformStrain).toBeCloseTo(epsF, 6);
+    expect(result.fractureStressMPa).toBeCloseTo(expectedUts, 6);
+  });
+
+  it('recupera sigma_y = 350 MPa em curva de Ramberg-Osgood com erro relativo < 0,1%', () => {
+    const E = 200_000; // MPa (200 GPa)
+    const sigmaY = 350; // MPa
+    const n = 10;
+
+    const stresses: number[] = [];
+    const strains: number[] = [];
+    for (let s = 0; s <= 450; s += 2) {
+      stresses.push(s);
+      strains.push(s / E + 0.002 * Math.pow(s / sigmaY, n));
+    }
+
+    const withAutoRange = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      defaultTensileParams,
+    );
+
+    expect(
+      withAutoRange.warnings.some((w) => w.code === 'ELASTIC_RANGE_AUTO_ESTIMATED'),
+    ).toBe(true);
+    expect(Math.abs(withAutoRange.youngsModulusGPa - 200) / 200).toBeLessThan(
+      1e-3,
+    );
+    expect(withAutoRange.yieldStrengthMPa).not.toBeNull();
+    expect(
+      Math.abs((withAutoRange.yieldStrengthMPa ?? 0) - sigmaY) / sigmaY,
+    ).toBeLessThan(0.001);
+  });
+
+  it('retorna yieldStrengthMPa null e warning adequado para material frágil', () => {
+    const E = 70_000; // 70 GPa
+    const strains = [0, 0.0003, 0.0006, 0.0009, 0.0012, 0.0015];
+    const stresses = strains.map((eps) => E * eps);
+
+    const result = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.0015],
+      },
+    );
+
+    expect(result.youngsModulusGPa).toBeCloseTo(70, 6);
+    expect(result.yieldStrengthMPa).toBeNull();
+    expect(result.yieldStrain).toBeNull();
+    expect(
+      result.warnings.some(
+        (w) => w.level === 'warning' && w.code === 'YIELD_OFFSET_NOT_FOUND',
+      ),
+    ).toBe(true);
+    expect(result.fractureStressMPa).toBeCloseTo(105, 6);
+  });
+
+  it('corrige toe region artificial (ASTM D638), alinha origem e recupera parâmetros', () => {
+    const eps0 = 0.0015;
+    const E = 100_000; // 100 GPa em MPa
+    const Et = 2_000; // 2 GPa em MPa
+    const sigmaP = 350; // MPa -> eps_corr_p = 0.0035 -> eps_raw_p = 0.0050
+    const epsRawToeEnd = 2 * eps0; // 0.0030 (tensão = 150 MPa < 55% UTS)
+    const epsRawYieldP = eps0 + sigmaP / E; // 0.0050
+    const epsRawEnd = 0.0215; // eps_corr_end = 0.0200
+
+    const rawStrain: number[] = [];
+    for (let i = 0; i <= 50; i += 1) {
+      rawStrain.push(Number((i * 0.0001).toFixed(6))); // 0 .. 0.0050
+    }
+    for (let i = 6; i <= 21; i += 1) {
+      rawStrain.push(Number((i * 0.001).toFixed(6))); // 0.0060 .. 0.0210
+    }
+    rawStrain.push(epsRawEnd);
+
+    const rawStress = rawStrain.map((eps) => {
+      if (eps <= epsRawToeEnd) {
+        // Parábola C1: sigma(0)=0, sigma(2*eps0)=E*eps0, d_sigma/d_eps(2*eps0)=E
+        return (E / (4 * eps0)) * eps * eps;
+      }
+      if (eps <= epsRawYieldP) {
+        return E * (eps - eps0);
+      }
+      return sigmaP + Et * (eps - epsRawYieldP);
+    });
+
+    const result = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: rawStrain,
+        rawY: rawStress,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        toeCorrection: true,
+      },
+    );
+
+    expect(result.toeShiftStrain).toBeCloseTo(eps0, 6);
+    expect(Math.abs(result.elasticFit.intercept)).toBeLessThan(1e-6);
+    expect(result.youngsModulusGPa).toBeCloseTo(100, 4);
+    expect(
+      result.warnings.some((w) => w.code === 'TOE_CORRECTION_APPLIED'),
+    ).toBe(true);
+
+    // Solução analítica pós-correção de toe: 100000*(eps - 0.002) = 350 + 2000*(eps - 0.0035)
+    const expectedYield = 100_000 * ((350 - 2_000 * 0.0015) / 98_000);
+    expect(result.yieldStrengthMPa).not.toBeNull();
+    expect(result.yieldStrengthMPa ?? 0).toBeCloseTo(expectedYield, 4);
+    expect(result.utsMPa).toBeCloseTo(350 + Et * (0.02 - 0.0035), 4);
+    expect(result.toughnessMJm3).toBeGreaterThan(0);
+  });
+
+  it('preserva rawSeries intacta e reduz RMSE no trecho elástico quando Savitzky-Golay está ativo', () => {
+    const E = 180_000;
+    const rawX = Array.from({ length: 61 }, (_, i) => Number((i * 0.0001).toFixed(6)));
+    const rawY = rawX.map((eps, i) => {
+      const base = eps <= 0.0025 ? E * eps : 450 + 3000 * (eps - 0.0025);
+      const jitter = (i % 2 === 0 ? 1 : -1) * 4.0;
+      return base + jitter;
+    });
+
+    const withoutSmooth = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX,
+        rawY,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.0025],
+      },
+    );
+
+    const withSmooth = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX,
+        rawY,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.0025],
+        smoothing: { enabled: true, windowSize: 11, polyOrder: 2 },
+      },
+    );
+
+    expect(withSmooth.rawSeries.y).toEqual(rawY);
+    expect(withSmooth.processedSeries.y).not.toEqual(rawY);
+    expect(withSmooth.elasticFit.rmse).toBeLessThan(
+      withoutSmooth.elasticFit.rmse * 0.5,
+    );
+    expect(Math.abs(withSmooth.youngsModulusGPa - 180) / 180).toBeLessThan(5e-3);
+  });
+
+  it('converte corretamente entradas em kN + mm com seção retangular e kgf + cm com seção circular', () => {
+    // Barra retangular 10 mm x 4 mm => A0 = 40 mm², L0 = 50 mm
+    // Força 0..8 kN (0..200 MPa) para deslocamento 0..0.05 mm (0..0.001 mm/mm) => E = 200 GPa
+    const rectResult = computeTensile(
+      {
+        inputMode: 'force-displacement',
+        rawX: [0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.25],
+        rawY: [0, 1.6, 3.2, 4.8, 6.4, 8.0, 12.0],
+        xUnit: 'mm',
+        yUnit: 'kN',
+        specimen: {
+          gaugeLength: 50,
+          gaugeLengthUnit: 'mm',
+          geometry: { type: 'rectangular', width: 10, thickness: 4, unit: 'mm' },
+        },
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.001],
+      },
+    );
+
+    expect(rectResult.youngsModulusGPa).toBeCloseTo(200, 6);
+    expect(rectResult.utsMPa).toBeCloseTo(300, 6);
+
+    // Barra circular diâmetro 1 cm (10 mm) => A0 = 25*pi mm², L0 = 10 cm (100 mm)
+    const areaMm2 = Math.PI * 25;
+    const expectedStressMpa = (1000 * STANDARD_GRAVITY) / areaMm2;
+    const circResult = computeTensile(
+      {
+        inputMode: 'force-displacement',
+        rawX: [0, 0.01, 0.02, 0.03], // cm -> 0, 0.001, 0.002, 0.003 mm/mm
+        rawY: [0, 500, 1000, 1500], // kgf
+        xUnit: 'cm',
+        yUnit: 'kgf',
+        specimen: {
+          gaugeLength: 10,
+          gaugeLengthUnit: 'cm',
+          geometry: { type: 'circular', diameter: 1, unit: 'cm' },
+        },
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.003],
+      },
+    );
+
+    expect(circResult.processedSeries.y[2]).toBeCloseTo(expectedStressMpa, 6);
+    expect(circResult.youngsModulusMPa).toBeCloseTo(
+      (500 * STANDARD_GRAVITY) / areaMm2 / 0.001,
+      4,
+    );
+  });
+});

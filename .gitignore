@@ -1,0 +1,19 @@
+# Dependências e build
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Firebase Hosting / CLI
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+
+# Variáveis de ambiente
+.env
+.env.local
+*.local
+
+# Arquivos temporários do sistema
+.DS_Store
+Thumbs.db

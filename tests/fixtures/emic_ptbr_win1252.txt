@@ -1,0 +1,27 @@
+EMIC - Máquina Universal de Ensaios DL20000
+Relatório de Ensaio de Tração
+Identificação da amostra: Aço SAE 1020 - CP01
+Operador: João Gonçalves
+Data do ensaio: 28/11/2026
+Norma de referência: ASTM E8/E8M
+Comprimento útil inicial (L0): 50,00 mm
+Diâmetro inicial: 6,00 mm
+Área da seção transversal: 28,27 mm²
+Velocidade de ensaio: 2,00 mm/min
+Temperatura ambiente: 23,5 °C
+
+Tempo (s);Deformação (mm/mm);Força (N);Tensão (MPa);
+0,00;0,0000;0,00;0,00;
+0,50;0,0003;1.250,50;44,23;
+1,00;0,0006;2.514,00;88,93;
+1,50;0,0009;3.771,00;133,39;
+2,00;0,0012;5.028,00;177,86;
+2,50;0,0015;6.285,00;222,32;
+3,00;0,0018;7.542,00;266,78;
+3,50;0,0021;8.650,00;305,98;
+4,00;0,0035;9.120,00;322,60;
+4,50;0,0120;10.450,00;369,65;
+5,00;0,0250;11.890,00;420,59;
+5,50;0,0400;12.410,00;438,98;
+Fim do ensaio por ruptura do corpo de prova
+Força máxima registrada: 12.410,00 N

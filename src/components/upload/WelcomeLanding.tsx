@@ -1,0 +1,150 @@
+import { ArrowRight, FileSpreadsheet, ShieldCheck, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { SAMPLE_DATASETS, type SampleDatasetPreset } from './sampleDatasets.ts';
+
+export interface WelcomeLandingProps {
+  onFileLoaded: (fileName: string, buffer: ArrayBuffer) => void;
+  onSelectSample: (preset: SampleDatasetPreset) => void;
+}
+
+/**
+ * Estado inicial limpo e centralizado quando nenhum arquivo foi carregado ainda.
+ */
+export function WelcomeLanding({
+  onFileLoaded,
+  onSelectSample,
+}: WelcomeLandingProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const readFile = async (file: File | undefined) => {
+    if (!file) return;
+    const buffer = await file.arrayBuffer();
+    onFileLoaded(file.name, buffer);
+  };
+
+  return (
+    <div className="mx-auto max-w-4xl py-8">
+      <div className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="mb-1 flex items-baseline gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-sky-400">
+                PlotMat
+              </span>
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Caracterização de Materiais
+              </span>
+            </div>
+            <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              Carregar ensaio experimental
+            </h2>
+            <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              Importe arquivos tabulares (.csv ou .txt) de máquinas universais EMIC, Instron, Shimadzu ou planilhas.
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            Processamento 100% local
+          </span>
+        </div>
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => inputRef.current?.click()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              inputRef.current?.click();
+            }
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragging(false);
+            void readFile(e.dataTransfer.files?.[0]);
+          }}
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-12 text-center transition-all ${
+            isDragging
+              ? 'border-blue-500 bg-blue-50/70 dark:border-sky-400 dark:bg-sky-950/30'
+              : 'border-slate-300 bg-slate-50/80 hover:border-blue-400 hover:bg-slate-100/70 dark:border-slate-700 dark:bg-[#1A2234]/60 dark:hover:border-sky-500/70 dark:hover:bg-[#1A2234]'
+          }`}
+        >
+          <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-slate-200 bg-white shadow-xs dark:border-slate-700 dark:bg-[#111827]">
+            <Upload className="h-5 w-5 text-blue-600 dark:text-sky-400" aria-hidden="true" />
+          </div>
+          <p className="mt-3 text-base font-semibold text-slate-900 dark:text-slate-100">
+            Arraste o arquivo .csv ou .txt aqui, ou clique para selecionar
+          </p>
+          <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            Detecção automática de UTF-8 / Windows-1252, delimitadores, separador decimal, metadados e unidades
+          </p>
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".csv,.txt,text/csv,text/plain"
+            className="hidden"
+            onChange={(e) => {
+              void readFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        <div className="mt-6">
+          <div className="mb-3 flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+              Ou carregue um conjunto de dados de exemplo
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {SAMPLE_DATASETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onSelectSample(preset)}
+                className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                      <FileSpreadsheet
+                        className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                        aria-hidden="true"
+                      />
+                      {preset.shortLabel}
+                    </span>
+                    <ArrowRight
+                      className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                    {preset.description}
+                  </p>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {preset.badges.map((badge) => (
+                    <span
+                      key={badge}
+                      className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                    >
+                      {badge}
+                    </span>
+                  ))}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
