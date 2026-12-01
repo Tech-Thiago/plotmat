@@ -312,6 +312,21 @@ export function computeTensile(
     });
   }
 
+  if (params.smoothing.enabled) {
+    const sgWindow = params.smoothing.windowSize;
+    const elasticPointCount = elasticFit.pointCount;
+    if (
+      sgWindow >= elasticPointCount ||
+      (sgWindow > 7 && sgWindow > elasticPointCount * 0.6)
+    ) {
+      warnings.push({
+        level: 'warning',
+        code: 'SG_WINDOW_TOO_WIDE_FOR_ELASTIC_RANGE',
+        message: `A janela do filtro Savitzky-Golay (${sgWindow} pontos) é larga para o trecho elástico (${elasticPointCount} pontos) e pode distorcer o módulo E perto do escoamento. Considere reduzir para 5 ou 7 pontos.`,
+      });
+    }
+  }
+
   const utsIdx = findPeakStressIndex(processedStress);
   const utsMPa = processedStress[utsIdx];
 

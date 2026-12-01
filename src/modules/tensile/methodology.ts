@@ -109,6 +109,7 @@ export const tensileMethodology: MethodologyDoc = {
     'Materiais com escoamento descontínuo (platô de Lüders em aços baixo carbono) exigem interpretação adicional além do offset 0,2%.',
     'Deslocamento medido pela travessa sem extensômetro acoplado inclui a compliância da máquina e pode subestimar o módulo E.',
     'Em polímeros viscoelásticos e elastômeros, a região elástica depende fortemente da taxa de deformação e temperatura.',
+    'Em curvas com poucos pontos no regime elástico, janelas grandes no filtro Savitzky-Golay (ex.: 11+ pontos) podem puxar pontos do início do regime plástico para o ajuste linear do módulo de elasticidade (E); recomenda-se usar janelas menores (5 a 7 pontos) ou desativar a suavização nesse trecho.',
   ],
   appliedStandards: [
     {
