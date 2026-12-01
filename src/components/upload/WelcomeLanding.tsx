@@ -23,7 +23,7 @@ export function WelcomeLanding({
   };
 
   return (
-    <div className="mx-auto max-w-4xl py-8">
+    <div className="mx-auto max-w-4xl pt-0 pb-6">
       <div className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>

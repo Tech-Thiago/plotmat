@@ -400,7 +400,7 @@ export function App() {
       </header>
 
       {/* Conteúdo principal */}
-      <main className="mx-auto max-w-[1440px] px-4 py-4">
+      <main className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
         {!activeSpecimen ? (
           <WelcomeLanding
             onFilesSelected={(files) => {
