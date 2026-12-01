@@ -26,6 +26,16 @@ export const HC_EV_NM = 1239.841984;
 export const LN_10 = Math.LN10;
 
 const MIN_POSITIVE_TR = 1e-6;
+const TAUC_LOW_R2_THRESHOLD = 0.98;
+
+function formatR2BelowThreshold(r2: number): string {
+  const rounded = Number(r2.toFixed(4));
+  const safe =
+    rounded >= TAUC_LOW_R2_THRESHOLD
+      ? Math.floor(r2 * 10000) / 10000
+      : rounded;
+  return safe.toFixed(4).replace('.', ',');
+}
 
 function clampFraction(value: number): { clamped: number; wasClamped: boolean } {
   if (!Number.isFinite(value) || value <= 0) {
@@ -86,6 +96,45 @@ function applyOptionalSmoothing(
   return savitzkyGolay(values, effectiveWindow, effectivePoly);
 }
 
+function findLocalMaximaIndices(values: readonly number[]): number[] {
+  const n = values.length;
+  const indices: number[] = [];
+  let i = 1;
+  while (i < n - 1) {
+    if (values[i] > values[i - 1]) {
+      let j = i;
+      while (j + 1 < n - 1 && values[j + 1] === values[i]) {
+        j += 1;
+      }
+      if (values[j] > values[j + 1]) {
+        indices.push(Math.floor((i + j) / 2));
+      }
+      i = j + 1;
+    } else {
+      i += 1;
+    }
+  }
+  return indices;
+}
+
+function computeTopographicProminence(
+  values: readonly number[],
+  pIdx: number,
+): number {
+  const pVal = values[pIdx];
+  let leftMin = pVal;
+  for (let l = pIdx - 1; l >= 0; l -= 1) {
+    if (values[l] > pVal) break;
+    if (values[l] < leftMin) leftMin = values[l];
+  }
+  let rightMin = pVal;
+  for (let r = pIdx + 1; r < values.length; r += 1) {
+    if (values[r] > pVal) break;
+    if (values[r] < rightMin) rightMin = values[r];
+  }
+  return pVal - Math.max(leftMin, rightMin);
+}
+
 function detectSpectralPeaks(
   wavelengthNm: readonly number[],
   energyEv: readonly number[],
@@ -109,58 +158,82 @@ function detectSpectralPeaks(
     }
   }
 
-  const minProminence =
+  const hasManualThreshold =
     peakMinProminenceOverride !== undefined &&
     Number.isFinite(peakMinProminenceOverride) &&
-    peakMinProminenceOverride >= 0
-      ? peakMinProminenceOverride
-      : Math.max((maxY - minY) * 0.02, 1e-6);
+    peakMinProminenceOverride >= 0;
 
-  const candidatePeakIndices: number[] = [];
-  let i = 1;
-  while (i < n - 1) {
-    if (signalY[i] > signalY[i - 1]) {
-      let j = i;
-      while (j + 1 < n - 1 && signalY[j + 1] === signalY[i]) {
-        j += 1;
+  if (hasManualThreshold) {
+    const minProminence = peakMinProminenceOverride as number;
+    const candidateIndices = findLocalMaximaIndices(signalY);
+    const peaks: UvVisPeak[] = [];
+    for (const pIdx of candidateIndices) {
+      const prominence = computeTopographicProminence(signalY, pIdx);
+      if (prominence >= minProminence) {
+        peaks.push({
+          wavelengthNm: wavelengthNm[pIdx],
+          value: signalY[pIdx],
+          energyEv: energyEv[pIdx],
+          prominence,
+        });
       }
-      if (signalY[j] > signalY[j + 1]) {
-        candidatePeakIndices.push(Math.floor((i + j) / 2));
+    }
+    peaks.sort((a, b) => {
+      if (b.value !== a.value) return b.value - a.value;
+      return b.prominence - a.prominence;
+    });
+    if (peaks.length > 0) {
+      return {
+        peaks,
+        lambdaMaxNm: peaks[0].wavelengthNm,
+        peakValue: peaks[0].value,
+      };
+    }
+    return {
+      peaks: [],
+      lambdaMaxNm: wavelengthNm[globalMaxIdx],
+      peakValue: signalY[globalMaxIdx],
+    };
+  }
+
+  const minProminence = Math.max((maxY - minY) * 0.05, 1e-4);
+  const auxWin = n >= 60 ? 11 : n >= 9 ? 7 : 0;
+  const detectionY =
+    auxWin > 0 ? savitzkyGolay(signalY, auxWin, 2) : signalY;
+
+  const candidateIndices = findLocalMaximaIndices(detectionY);
+  const refinedMap = new Map<number, UvVisPeak>();
+
+  for (const cIdx of candidateIndices) {
+    const smoothProminence = computeTopographicProminence(detectionY, cIdx);
+    if (smoothProminence < minProminence) {
+      continue;
+    }
+
+    const searchStart = Math.max(0, cIdx - 2);
+    const searchEnd = Math.min(n - 1, cIdx + 2);
+    let bestIdx = cIdx;
+    for (let k = searchStart; k <= searchEnd; k += 1) {
+      if (signalY[k] > signalY[bestIdx]) {
+        bestIdx = k;
       }
-      i = j + 1;
-    } else {
-      i += 1;
+    }
+
+    const rawProminence = computeTopographicProminence(signalY, bestIdx);
+    const peakEntry: UvVisPeak = {
+      wavelengthNm: wavelengthNm[bestIdx],
+      value: signalY[bestIdx],
+      energyEv: energyEv[bestIdx],
+      prominence: Math.max(rawProminence, smoothProminence),
+    };
+
+    const existing = refinedMap.get(bestIdx);
+    if (!existing || peakEntry.prominence > existing.prominence) {
+      refinedMap.set(bestIdx, peakEntry);
     }
   }
 
-  const peaks: UvVisPeak[] = [];
-  for (const pIdx of candidatePeakIndices) {
-    const pVal = signalY[pIdx];
-
-    let leftMin = pVal;
-    for (let l = pIdx - 1; l >= 0; l -= 1) {
-      if (signalY[l] > pVal) break;
-      if (signalY[l] < leftMin) leftMin = signalY[l];
-    }
-
-    let rightMin = pVal;
-    for (let r = pIdx + 1; r < n; r += 1) {
-      if (signalY[r] > pVal) break;
-      if (signalY[r] < rightMin) rightMin = signalY[r];
-    }
-
-    const prominence = pVal - Math.max(leftMin, rightMin);
-    if (prominence >= minProminence) {
-      peaks.push({
-        wavelengthNm: wavelengthNm[pIdx],
-        value: pVal,
-        energyEv: energyEv[pIdx],
-        prominence,
-      });
-    }
-  }
-
-  peaks.sort((a, b) => {
+  const peaks = Array.from(refinedMap.values()).sort((a, b) => {
     if (b.value !== a.value) return b.value - a.value;
     return b.prominence - a.prominence;
   });
@@ -183,6 +256,7 @@ function detectSpectralPeaks(
 interface TaucWindowCandidate {
   startIdx: number;
   endIdx: number;
+  relPos: number;
   r2: number;
   slope: number;
   intercept: number;
@@ -192,6 +266,7 @@ interface TaucWindowCandidate {
 function selectAutoTaucRange(
   energyAsc: readonly number[],
   taucAsc: readonly number[],
+  peaks: readonly UvVisPeak[],
 ): [number, number] | null {
   const n = energyAsc.length;
   if (n < 4) {
@@ -206,9 +281,13 @@ function selectAutoTaucRange(
     return null;
   }
 
+  const sortedY = [...taucAsc].sort((a, b) => a - b);
+  const yFloor = sortedY[Math.floor((sortedY.length - 1) * 0.1)];
+  const yAmp = yMax - yFloor > 1e-12 ? yMax - yFloor : yMax;
+
   let maxIdx = 0;
   for (let i = 0; i < n; i += 1) {
-    if (taucAsc[i] >= 0.99 * yMax) {
+    if (taucAsc[i] >= yFloor + 0.99 * yAmp) {
       maxIdx = i;
       break;
     }
@@ -222,7 +301,7 @@ function selectAutoTaucRange(
     highFrac: number,
   ): { start: number; end: number } | null => {
     let end = maxIdx;
-    while (end > 0 && taucAsc[end] > highFrac * yMax) {
+    while (end > 0 && taucAsc[end] > yFloor + highFrac * yAmp) {
       end -= 1;
     }
     if (end < 3) {
@@ -230,7 +309,7 @@ function selectAutoTaucRange(
     }
 
     let start = end;
-    while (start > 0 && taucAsc[start - 1] >= lowFrac * yMax) {
+    while (start > 0 && taucAsc[start - 1] >= yFloor + lowFrac * yAmp) {
       start -= 1;
     }
     if (end - start + 1 < 4) {
@@ -241,7 +320,7 @@ function selectAutoTaucRange(
 
   let slice = findEdgeContiguousSlice(0.15, 0.85);
   if (!slice) {
-    slice = findEdgeContiguousSlice(0.05, 0.95);
+    slice = findEdgeContiguousSlice(0.04, 0.88);
   }
   if (!slice) {
     let firstPositive = 0;
@@ -272,11 +351,27 @@ function selectAutoTaucRange(
     pyy[k + 1] = pyy[k] + y * y;
   }
 
-  const minWindowLen = Math.min(subLen, Math.max(4, Math.floor(subLen * 0.2)));
+  const computeHalfSlope = (a: number, b: number): number | null => {
+    const cnt = b - a + 1;
+    if (cnt < 2) return null;
+    const sx = px[b + 1] - px[a];
+    const sy = py[b + 1] - py[a];
+    const sxx = pxx[b + 1] - pxx[a] - (sx * sx) / cnt;
+    if (sxx <= 1e-14) return null;
+    const sxy = pxy[b + 1] - pxy[a] - (sx * sy) / cnt;
+    return sxy / sxx;
+  };
+
+  const minWindowLen =
+    subLen >= 12
+      ? Math.max(6, Math.floor(subLen * 0.12))
+      : Math.min(subLen, Math.max(4, Math.floor(subLen * 0.2)));
+  const idxStep = subLen > 120 ? Math.ceil(subLen / 90) : 1;
+  const maxStartIdx = Math.max(0, subLen - minWindowLen);
   const validWindows: TaucWindowCandidate[] = [];
 
-  for (let i = 0; i <= subLen - minWindowLen; i += 1) {
-    for (let j = i + minWindowLen - 1; j < subLen; j += 1) {
+  for (let i = 0; i <= maxStartIdx; i += idxStep) {
+    for (let j = i + minWindowLen - 1; j < subLen; j += idxStep) {
       const mCount = j - i + 1;
       const sx = px[j + 1] - px[i];
       const sy = py[j + 1] - py[i];
@@ -299,14 +394,43 @@ function selectAutoTaucRange(
       const eg = -intercept / slope;
 
       const fitStartE = energyAsc[slice.start + i];
+      const fitEndE = energyAsc[slice.start + j];
       if (!Number.isFinite(eg) || eg <= 0 || eg >= fitStartE) {
         continue;
       }
 
+      const containsPeak = peaks.some(
+        (p) => p.energyEv >= fitStartE && p.energyEv <= fitEndE,
+      );
+      if (containsPeak) {
+        continue;
+      }
+
+      const endY = taucAsc[slice.start + j];
+      let hasInternalOvershoot = false;
+      for (let k = i + 1; k < j; k += 1) {
+        if (taucAsc[slice.start + k] > endY * 1.05) {
+          hasInternalOvershoot = true;
+          break;
+        }
+      }
+      if (hasInternalOvershoot) {
+        continue;
+      }
+
+      if (mCount >= 6) {
+        const mid = i + Math.floor((j - i) / 2);
+        const s1 = computeHalfSlope(i, mid);
+        const s2 = computeHalfSlope(mid, j);
+        if (s1 === null || s2 === null || s1 <= 0 || s2 <= 0.2 * slope) {
+          continue;
+        }
+      }
+
       const ySpan =
-        Math.max(taucAsc[slice.start + j], taucAsc[slice.start + i]) -
-        Math.min(taucAsc[slice.start + j], taucAsc[slice.start + i]);
-      if (ySpan < 0.08 * yMax) {
+        Math.max(endY, taucAsc[slice.start + i]) -
+        Math.min(endY, taucAsc[slice.start + i]);
+      if (ySpan < 0.08 * yAmp) {
         continue;
       }
 
@@ -316,6 +440,7 @@ function selectAutoTaucRange(
       validWindows.push({
         startIdx: slice.start + i,
         endIdx: slice.start + j,
+        relPos: maxStartIdx > 0 ? i / maxStartIdx : 0,
         r2,
         slope,
         intercept,
@@ -343,9 +468,10 @@ function selectAutoTaucRange(
 
   for (const w of validWindows) {
     const score =
-      Math.pow(Math.max(0, w.r2), 6) *
-      Math.pow(w.slope / maxSlope, 1.5) *
-      (0.85 + 0.15 * Math.min(1, w.ySpan / (0.65 * yMax)));
+      Math.pow(Math.max(0, w.r2), 8) *
+      Math.pow(w.slope / maxSlope, 0.75) *
+      (0.8 + 0.2 * Math.min(1, w.ySpan / (0.5 * yAmp))) *
+      (1.0 - 0.18 * w.relPos);
 
     if (score > bestScore) {
       bestScore = score;
@@ -457,6 +583,7 @@ function buildTaucYLabel(
 function computeTaucPlot(
   energyEv: readonly number[],
   taucY: readonly number[],
+  peaks: readonly UvVisPeak[],
   params: UvVisParams,
   yLabel: string,
   warnings: UvVisWarning[],
@@ -483,7 +610,7 @@ function computeTaucPlot(
         Math.min(params.taucFitRangeEv[0], params.taucFitRangeEv[1]),
         Math.max(params.taucFitRangeEv[0], params.taucFitRangeEv[1]),
       ]
-    : selectAutoTaucRange(energyAsc, taucAsc);
+    : selectAutoTaucRange(energyAsc, taucAsc, peaks);
 
   if (!fitRangeEv) {
     warnings.push({
@@ -499,7 +626,7 @@ function computeTaucPlot(
     warnings.push({
       code: 'UVVIS_TAUC_AUTO_RANGE',
       severity: 'info',
-      message: `Região linear de Tauc detectada automaticamente em [${fitRangeEv[0].toFixed(3)}, ${fitRangeEv[1].toFixed(3)}] eV.`,
+      message: `Região linear de Tauc detectada automaticamente em [${fitRangeEv[0].toFixed(3).replace('.', ',')}, ${fitRangeEv[1].toFixed(3).replace('.', ',')}] eV.`,
     });
   }
 
@@ -666,11 +793,11 @@ function computeTaucPlot(
         : 0;
   }
 
-  if (r2 < 0.98) {
+  if (r2 < TAUC_LOW_R2_THRESHOLD) {
     warnings.push({
       code: 'UVVIS_TAUC_LOW_R2',
       severity: 'warning',
-      message: `Ajuste de Tauc com linearidade moderada/baixa (R² = ${r2.toFixed(4)} < 0,98). Revise a janela linear.`,
+      message: `Ajuste de Tauc com linearidade moderada/baixa (R² = ${formatR2BelowThreshold(r2)} < 0,98). Revise a janela linear.`,
     });
   }
 
@@ -881,7 +1008,28 @@ export function computeUvVis(
     thicknessCm,
     transitionInfo.superscript,
   );
-  const tauc = computeTaucPlot(energyEv, taucY, params, taucYLabel, warnings);
+  const tauc = computeTaucPlot(
+    energyEv,
+    taucY,
+    peaks,
+    params,
+    taucYLabel,
+    warnings,
+  );
+
+  if (tauc !== null && peaks.length > 0) {
+    const [fitMinEv, fitMaxEv] = tauc.fitRangeEv;
+    const overlappingPeak = peaks.find(
+      (p) => p.energyEv >= fitMinEv && p.energyEv <= fitMaxEv,
+    );
+    if (overlappingPeak) {
+      warnings.push({
+        code: 'UVVIS_TAUC_PEAK_INSIDE_FIT_WINDOW',
+        severity: 'warning',
+        message: `Pico de absorção detectado em ${overlappingPeak.wavelengthNm.toFixed(1).replace('.', ',')} nm (${overlappingPeak.energyEv.toFixed(2).replace('.', ',')} eV) dentro da janela de ajuste do Tauc. Considere deslocar a janela manual para a borda linear abaixo do pico.`,
+      });
+    }
+  }
 
   if (!isReflectance) {
     const hasPeakSaturation = peakValue !== null && peakValue > 2.5;

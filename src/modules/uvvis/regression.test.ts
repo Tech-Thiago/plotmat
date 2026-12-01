@@ -216,4 +216,75 @@ describe('modules/uvvis — testes de regressão ponta a ponta com fixtures de e
     expect(zeroResult.tauc).not.toBeNull();
     expect(zeroResult.tauc!.bandGapEv).toBeLessThan(2.8);
   });
+
+  it('4. espectro desafio (uvvis_tauc_desafio.txt): filtra ruído nos picos, recupera Eg com min_shift/makula e valida consistência de avisos', () => {
+    const { table } = loadParsedFixture('uvvis_tauc_desafio.txt');
+    expect(table.rowCount).toBe(201);
+
+    const xVals = table.columns[0].values;
+    const yVals = table.columns[1].values;
+
+    // 4a. Filtro de ruído não inunda lista de picos e preserva pico principal ~399 nm
+    const minShiftAuto = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      baselineMode: 'min_shift',
+      taucFitRangeEv: null,
+    });
+    expect(minShiftAuto.peaks.length).toBeGreaterThanOrEqual(1);
+    expect(minShiftAuto.peaks.length).toBeLessThanOrEqual(5);
+    expect(minShiftAuto.lambdaMaxNm).not.toBeNull();
+    expect(Math.abs(minShiftAuto.lambdaMaxNm! - 399)).toBeLessThanOrEqual(2);
+
+    // 4b. Janela manual [2.85, 3.00] eV com min_shift e com Makuła
+    const minShiftManual = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      baselineMode: 'min_shift',
+      taucFitRangeEv: [2.85, 3.0],
+    });
+    expect(minShiftManual.tauc).not.toBeNull();
+    expect(
+      Math.abs(minShiftManual.tauc!.bandGapEv - 2.837),
+    ).toBeLessThanOrEqual(0.025);
+
+    const makulaManual = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      taucBaselineMode: 'makula',
+      taucFitRangeEv: [2.85, 3.0],
+      taucBaselineRangeEv: null,
+    });
+    expect(makulaManual.tauc).not.toBeNull();
+    expect(
+      Math.abs(makulaManual.tauc!.bandGapEv - 2.826),
+    ).toBeLessThanOrEqual(0.025);
+
+    // 4c. Consistência exata do aviso UVVIS_TAUC_LOW_R2 (< 0.98 vs >= 0.98)
+    expect(minShiftManual.tauc!.r2).toBeLessThan(0.98);
+    expect(
+      minShiftManual.warnings.some((w) => w.code === 'UVVIS_TAUC_LOW_R2'),
+    ).toBe(true);
+
+    const smoothedManual = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      baselineMode: 'min_shift',
+      smoothing: { enabled: true, window: 7, polyOrder: 2 },
+      taucFitRangeEv: [2.85, 3.0],
+    });
+    expect(smoothedManual.tauc).not.toBeNull();
+    expect(smoothedManual.tauc!.r2).toBeGreaterThanOrEqual(0.98);
+    expect(
+      smoothedManual.warnings.some((w) => w.code === 'UVVIS_TAUC_LOW_R2'),
+    ).toBe(false);
+
+    // 4d. Janela manual [3.00, 3.20] eV englobando o pico em ~399 nm dispara UVVIS_TAUC_PEAK_INSIDE_FIT_WINDOW
+    const peakInsideResult = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      baselineMode: 'min_shift',
+      taucFitRangeEv: [3.0, 3.2],
+    });
+    const peakOverlapWarning = peakInsideResult.warnings.find(
+      (w) => w.code === 'UVVIS_TAUC_PEAK_INSIDE_FIT_WINDOW',
+    );
+    expect(peakOverlapWarning).toBeDefined();
+    expect(peakOverlapWarning?.severity).toBe('warning');
+  });
 });

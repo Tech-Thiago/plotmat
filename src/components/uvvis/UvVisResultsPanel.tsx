@@ -1,4 +1,5 @@
 import { Check, Copy, Download } from 'lucide-react';
+import { useState } from 'react';
 import {
   buildLatexTable,
   buildTsvTable,
@@ -53,6 +54,7 @@ export function UvVisResultsPanel({
   batchSummary,
 }: UvVisResultsPanelProps) {
   const { copiedKey, copyWithKey } = useCopyFeedback<'tsv' | 'latex'>(2000);
+  const [showAllPeaks, setShowAllPeaks] = useState(false);
 
   const combinedWarnings: AnalysisWarning[] = [
     ...parserWarnings,
@@ -267,51 +269,77 @@ export function UvVisResultsPanel({
         </section>
       )}
 
+      {/* Avisos diagnósticos priorizados logo abaixo dos KPIs */}
+      <WarningsPanel warnings={combinedWarnings} />
+
       {/* Lista de picos detectados (quando houver múltiplos picos) */}
-      {result && result.peaks.length > 1 && (
-        <section className="rounded-lg border border-slate-200/80 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
-          <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-              Picos de absorção detectados ({result.peaks.length})
-            </h3>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:text-slate-300">
-                  <th className="py-1.5 pr-3">#</th>
-                  <th className="py-1.5 pr-3 text-right">λ (nm)</th>
-                  <th className="py-1.5 pr-3 text-right">hν (eV)</th>
-                  <th className="py-1.5 pr-3 text-right">Intensidade</th>
-                  <th className="py-1.5 text-right">Proeminência</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 tabular-nums text-xs dark:divide-slate-800/80">
-                {result.peaks.map((peak, idx) => (
-                  <tr
-                    key={`${peak.wavelengthNm}-${idx}`}
-                    className="text-slate-700 dark:text-slate-200"
+      {result &&
+        result.peaks.length > 1 &&
+        (() => {
+          const sortedPeaks = [...result.peaks].sort(
+            (a, b) => b.prominence - a.prominence || b.value - a.value,
+          );
+          const visiblePeaks = showAllPeaks
+            ? sortedPeaks
+            : sortedPeaks.slice(0, 8);
+          const hasHiddenPeaks = sortedPeaks.length > 8;
+
+          return (
+            <section className="rounded-lg border border-slate-200/80 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  Picos de absorção detectados ({result.peaks.length})
+                </h3>
+                {hasHiddenPeaks && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllPeaks((prev) => !prev)}
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-200 dark:hover:bg-slate-800"
                   >
-                    <td className="py-1.5 pr-3 font-medium">{idx + 1}</td>
-                    <td className="py-1.5 pr-3 text-right font-semibold">
-                      {formatDisplayNumber(peak.wavelengthNm, 1)}
-                    </td>
-                    <td className="py-1.5 pr-3 text-right">
-                      {formatDisplayNumber(peak.energyEv, 3)}
-                    </td>
-                    <td className="py-1.5 pr-3 text-right">
-                      {formatDisplayNumber(peak.value, 4)}
-                    </td>
-                    <td className="py-1.5 text-right">
-                      {formatDisplayNumber(peak.prominence, 4)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+                    {showAllPeaks
+                      ? 'Mostrar menos'
+                      : `Mostrar todos (${sortedPeaks.length})`}
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                      <th className="py-1.5 pr-3">#</th>
+                      <th className="py-1.5 pr-3 text-right">λ (nm)</th>
+                      <th className="py-1.5 pr-3 text-right">hν (eV)</th>
+                      <th className="py-1.5 pr-3 text-right">Intensidade</th>
+                      <th className="py-1.5 text-right">Proeminência</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 tabular-nums text-xs dark:divide-slate-800/80">
+                    {visiblePeaks.map((peak, idx) => (
+                      <tr
+                        key={`${peak.wavelengthNm}-${idx}`}
+                        className="text-slate-700 dark:text-slate-200"
+                      >
+                        <td className="py-1.5 pr-3 font-medium">{idx + 1}</td>
+                        <td className="py-1.5 pr-3 text-right font-semibold">
+                          {formatDisplayNumber(peak.wavelengthNm, 1)}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right">
+                          {formatDisplayNumber(peak.energyEv, 3)}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right">
+                          {formatDisplayNumber(peak.value, 4)}
+                        </td>
+                        <td className="py-1.5 text-right">
+                          {formatDisplayNumber(peak.prominence, 4)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          );
+        })()}
 
       {/* Resumo estatístico do lote */}
       {batchSummary && batchItems.length >= 2 && (
@@ -475,9 +503,6 @@ export function UvVisResultsPanel({
           </div>
         </section>
       )}
-
-      {/* Avisos diagnósticos */}
-      <WarningsPanel warnings={combinedWarnings} />
     </div>
   );
 }
