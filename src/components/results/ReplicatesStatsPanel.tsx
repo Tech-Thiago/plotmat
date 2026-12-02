@@ -48,6 +48,10 @@ export function ReplicatesStatsPanel({
     (s) => s.includeInStats && s.result !== null,
   );
 
+  const allOffset = includedSpecimens.every(
+    (s) => s.result!.yieldMode === 'offset',
+  );
+
   const metricRows: StatMetricRowDef[] = [
     {
       key: 'E',
@@ -58,7 +62,7 @@ export function ReplicatesStatsPanel({
     },
     {
       key: 'sigma_y',
-      label: 'Escoamento (σ₀,₂)',
+      label: allOffset ? 'Escoamento (σ₀,₂)' : 'Escoamento (σ_y)',
       unit: 'MPa',
       decimals: 2,
       values: includedSpecimens.map((s) => s.result!.yieldStrengthMPa),

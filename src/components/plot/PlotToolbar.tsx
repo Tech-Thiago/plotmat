@@ -1,6 +1,7 @@
 import { RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import type { StrainUnit } from '../../core/units/index.ts';
+import type { TensileYieldMode } from '../../modules/tensile/index.ts';
 import { Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 import {
@@ -32,6 +33,8 @@ export interface PlotToolbarProps {
   displayOptions: PlotDisplayOptions;
   hasRawBackgroundAvailable: boolean;
   hasHollomonFit: boolean;
+  yieldMode?: TensileYieldMode;
+  hollomonUnavailableReason?: string | null;
   publicationPlotConfig: PublicationPlotConfig;
   onChangeDisplayOptions: (next: PlotDisplayOptions) => void;
   onChangePublicationPlotConfig: (next: PublicationPlotConfig) => void;
@@ -86,6 +89,8 @@ export function PlotToolbar({
   displayOptions,
   hasRawBackgroundAvailable,
   hasHollomonFit,
+  yieldMode = 'offset',
+  hollomonUnavailableReason = null,
   publicationPlotConfig,
   onChangeDisplayOptions,
   onChangePublicationPlotConfig,
@@ -176,7 +181,7 @@ export function PlotToolbar({
           <Switch
             checked={displayOptions.showOffsetLine}
             onChange={(v) => update('showOffsetLine', v)}
-            label="Offset"
+            label={yieldMode === 'offset' ? 'Offset' : 'Escoamento'}
           />
 
           <Switch
@@ -213,12 +218,27 @@ export function PlotToolbar({
             label="Curva verdadeira (até UTS)"
           />
 
-          <Switch
-            checked={displayOptions.showHollomonFit}
-            disabled={!displayOptions.showTrueCurve || !hasHollomonFit}
-            onChange={(v) => update('showHollomonFit', v)}
-            label="Ajuste de Hollomon"
-          />
+          <span
+            title={
+              !hasHollomonFit
+                ? (hollomonUnavailableReason ??
+                  'Ajuste de Hollomon não aplicável para esta curva')
+                : !displayOptions.showTrueCurve
+                  ? 'Ative a Curva verdadeira para visualizar o ajuste de Hollomon'
+                  : undefined
+            }
+          >
+            <Switch
+              checked={displayOptions.showHollomonFit}
+              disabled={!displayOptions.showTrueCurve || !hasHollomonFit}
+              onChange={(v) => update('showHollomonFit', v)}
+              label={
+                hasHollomonFit
+                  ? 'Ajuste de Hollomon'
+                  : 'Ajuste de Hollomon (indisponível)'
+              }
+            />
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

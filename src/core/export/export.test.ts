@@ -21,8 +21,8 @@ import {
 } from './index.ts';
 
 function createDuctileSampleResult() {
-  const strains = [0, 0.001, 0.002, 0.003, 0.006, 0.01, 0.03, 0.06, 0.08];
-  const stresses = [0, 200, 400, 410, 440, 480, 520, 540, 500];
+  const strains = [0, 0.001, 0.002, 0.003, 0.006, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08];
+  const stresses = [0, 200, 400, 410, 440, 480, 496, 508, 520, 530, 536, 540, 500];
   return computeTensile(
     {
       inputMode: 'stress-strain',
@@ -220,8 +220,8 @@ describe('core/export — CSV e JSON de dados e resultados', () => {
     const ductile2 = computeTensile(
       {
         inputMode: 'stress-strain',
-        rawX: [0, 0.001, 0.002, 0.003, 0.006, 0.01, 0.03, 0.06, 0.08],
-        rawY: [0, 210, 420, 430, 460, 500, 540, 560, 515],
+        rawX: [0, 0.001, 0.002, 0.003, 0.006, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08],
+        rawY: [0, 210, 420, 430, 460, 500, 516, 528, 540, 550, 556, 560, 515],
         xUnit: 'mm/mm',
         yUnit: 'MPa',
         sampleName: 'Aço Teste CP02',
@@ -398,8 +398,8 @@ describe('core/export — Tabelas científicas LaTeX / TSV e adaptadores', () =>
     const ductile2 = computeTensile(
       {
         inputMode: 'stress-strain',
-        rawX: [0, 0.001, 0.002, 0.003, 0.006, 0.01, 0.03, 0.06, 0.08],
-        rawY: [0, 210, 420, 430, 460, 500, 540, 560, 515],
+        rawX: [0, 0.001, 0.002, 0.003, 0.006, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08],
+        rawY: [0, 210, 420, 430, 460, 500, 516, 528, 540, 550, 556, 560, 515],
         xUnit: 'mm/mm',
         yUnit: 'MPa',
         sampleName: 'Aço CP02',

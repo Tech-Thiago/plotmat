@@ -18,6 +18,8 @@ function fmtOptPt(
 
 export interface SingleTensileTableOptions {
   yieldOffset?: number;
+  chordRange?: [number, number];
+  secantStrain?: number;
   smoothingEnabled?: boolean;
 }
 
@@ -30,9 +32,8 @@ export function buildSingleTensileTableData(
   result: TensileResult,
   options?: SingleTensileTableOptions,
 ): ScientificTableData {
-  const offsetPct = options?.yieldOffset !== undefined
-    ? options.yieldOffset * 100
-    : 0.2;
+  const offsetPct =
+    options?.yieldOffset !== undefined ? options.yieldOffset * 100 : 0.2;
   const yieldSymbol =
     Math.abs(offsetPct - 0.2) < 1e-6
       ? 'σ₀,₂'
@@ -43,9 +44,94 @@ export function buildSingleTensileTableData(
       ? `${fmtPt(result.hollomonFit.n, 3)} ± ${fmtPt(result.hollomonFit.nStandardError, 3)}`
       : '—';
 
+  const modulusLabel =
+    result.modulusMode === 'chord'
+      ? 'Módulo Cordal (ISO 527-1)'
+      : result.modulusMode === 'secant'
+        ? 'Módulo Secante (ASTM D638)'
+        : 'Módulo de Elasticidade';
+
+  const yieldRows: string[][] =
+    result.yieldMode === 'luders'
+      ? [
+          [
+            'Limite de Escoamento Superior',
+            'ReH',
+            fmtOptPt(result.upperYieldMpa, 1),
+            'MPa',
+          ],
+          [
+            'Limite de Escoamento Inferior',
+            'ReL',
+            fmtOptPt(result.lowerYieldMpa, 1),
+            'MPa',
+          ],
+        ]
+      : result.yieldMode === 'zero_slope'
+        ? [
+            [
+              'Limite de Escoamento (dσ/dε = 0)',
+              'σy',
+              fmtOptPt(result.yieldStrengthMPa, 1),
+              'MPa',
+            ],
+          ]
+        : [
+            [
+              'Limite de Escoamento (Offset)',
+              yieldSymbol,
+              fmtOptPt(result.yieldStrengthMPa, 1),
+              'MPa',
+            ],
+          ];
+
+  const elastomerRows: string[][] = [];
+  if (result.modulus100Mpa !== null) {
+    elastomerRows.push([
+      'Tensão Nominal a 100% (ASTM D412)',
+      'M₁₀₀',
+      fmtPt(result.modulus100Mpa, 2),
+      'MPa',
+    ]);
+  }
+  if (result.modulus200Mpa !== null) {
+    elastomerRows.push([
+      'Tensão Nominal a 200% (ASTM D412)',
+      'M₂₀₀',
+      fmtPt(result.modulus200Mpa, 2),
+      'MPa',
+    ]);
+  }
+  if (result.modulus300Mpa !== null) {
+    elastomerRows.push([
+      'Tensão Nominal a 300% (ASTM D412)',
+      'M₃₀₀',
+      fmtPt(result.modulus300Mpa, 2),
+      'MPa',
+    ]);
+  }
+
   const notes: string[] = [
-    'Normas de referência: ASTM E8/E8M, ASTM D638, ASTM E646.',
+    'Normas de referência: ASTM E8/E8M, ASTM D638, ISO 527-1, ASTM E646, ASTM D412.',
   ];
+  if (result.modulusMode === 'chord') {
+    const [e1, e2] = options?.chordRange ?? [0.0005, 0.0025];
+    notes.push(
+      `Módulo cordal calculado entre ${fmtPt(e1 * 100, 2)}% e ${fmtPt(e2 * 100, 2)}% de deformação.`,
+    );
+  } else if (result.modulusMode === 'secant') {
+    const es = options?.secantStrain ?? 0.01;
+    notes.push(
+      `Módulo secante calculado em ${fmtPt(es * 100, 2)}% de deformação.`,
+    );
+  }
+  if (result.yieldMode === 'zero_slope') {
+    notes.push('Escoamento determinado pelo primeiro máximo local (dσ/dε = 0).');
+  } else if (result.yieldMode === 'luders') {
+    notes.push(
+      'Escoamento descontínuo (Lüders): reportados limites superior (ReH) e inferior (ReL).',
+    );
+  }
   if (result.toeShiftStrain !== 0) {
     notes.push(
       `Correção de toe region aplicada (ε₀ = ${fmtPt(result.toeShiftStrain, 6)} mm/mm).`,
@@ -54,6 +140,9 @@ export function buildSingleTensileTableData(
   if (options?.smoothingEnabled) {
     notes.push('Suavização Savitzky-Golay aplicada à curva de tensão.');
   }
+  if (!result.hollomonStatus.applicable && result.hollomonStatus.reason) {
+    notes.push(`Hollomon não aplicável: ${result.hollomonStatus.reason}`);
+  }
 
   return {
     caption: `Propriedades mecânicas em tração — ${specimenName}`,
@@ -61,19 +150,14 @@ export function buildSingleTensileTableData(
     headers: ['Propriedade', 'Símbolo', 'Valor', 'Unidade'],
     alignments: ['l', 'c', 'r', 'l'],
     rows: [
-      ['Módulo de Elasticidade', 'E', fmtPt(result.youngsModulusGPa, 2), 'GPa'],
+      [modulusLabel, 'E', fmtPt(result.youngsModulusGPa, 2), 'GPa'],
       [
         'Coeficiente de Determinação (Região Elástica)',
         'R²',
         fmtPt(result.elasticFit.r2, 5),
         '—',
       ],
-      [
-        'Limite de Escoamento (Offset)',
-        yieldSymbol,
-        fmtOptPt(result.yieldStrengthMPa, 1),
-        'MPa',
-      ],
+      ...yieldRows,
       [
         'Limite de Resistência à Tração',
         'σUTS',
@@ -87,6 +171,7 @@ export function buildSingleTensileTableData(
         fmtPt(result.fractureStrain * 100, 2),
         '%',
       ],
+      ...elastomerRows,
       [
         'Módulo de Resiliência',
         'Ur',
@@ -130,6 +215,11 @@ export function buildReplicatesTensileTableData(
       s.includeInStats && s.result !== null,
   );
 
+  const allOffset = included.every((s) => s.result.yieldMode === 'offset');
+  const yieldLabel = allOffset
+    ? 'Limite de Escoamento (σ₀,₂)'
+    : 'Limite de Escoamento (σy)';
+
   const specs: Array<{
     label: string;
     unit: string;
@@ -143,7 +233,7 @@ export function buildReplicatesTensileTableData(
       values: included.map((s) => s.result.youngsModulusGPa),
     },
     {
-      label: 'Limite de Escoamento (σ₀,₂)',
+      label: yieldLabel,
       unit: 'MPa',
       decimals: 1,
       values: included.map((s) => s.result.yieldStrengthMPa),
@@ -229,6 +319,9 @@ export function buildReplicatesTensileTableData(
 export function buildIndividualSpecimensTableData(
   specimens: readonly ReplicateSpecimenTableInput[],
 ): ScientificTableData {
+  const allOffset = specimens.every(
+    (s) => !s.result || s.result.yieldMode === 'offset',
+  );
   const rows = specimens.map((s) => {
     const r = s.result;
     return [
@@ -250,7 +343,7 @@ export function buildIndividualSpecimensTableData(
     headers: [
       'Amostra',
       'E (GPa)',
-      'σ₀,₂ (MPa)',
+      allOffset ? 'σ₀,₂ (MPa)' : 'σy (MPa)',
       'σUTS (MPa)',
       'εf (%)',
       'Ur (MJ/m³)',

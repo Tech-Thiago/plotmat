@@ -450,7 +450,10 @@ export function App() {
   const hasRawBackgroundAvailable = Boolean(
     activeSpecimen &&
       (activeSpecimen.params.smoothing.enabled ||
-        activeSpecimen.params.toeCorrection),
+        activeSpecimen.params.toeCorrection ||
+        activeSpecimen.params.zeroInitialLoad ||
+        (activeSpecimen.mapping.inputMode === 'force-displacement' &&
+          (activeSpecimen.params.machineStiffnessKnPerMm ?? 0) > 0)),
   );
 
   const plotResult = tensileResult ?? visiblePlotSeries[0]?.result ?? null;
@@ -885,6 +888,7 @@ export function App() {
                 <TreatmentPanel
                   params={activeSpecimen.params}
                   strainUnit={displayOptions.strainUnit}
+                  inputMode={activeSpecimen.mapping.inputMode}
                   displayElasticRangeMmMm={displayElasticRangeMmMm}
                   displayHollomonRangeMmMm={
                     activeSpecimen.params.hollomonRange ??
@@ -913,6 +917,8 @@ export function App() {
                   result={tensileResult}
                   strainUnit={displayOptions.strainUnit}
                   yieldOffset={activeSpecimen.params.yieldOffset}
+                  chordRange={activeSpecimen.params.chordRange}
+                  secantStrain={activeSpecimen.params.secantStrain}
                   specimenName={activeSpecimen.name}
                   smoothingEnabled={activeSpecimen.params.smoothing.enabled}
                 />
@@ -924,6 +930,12 @@ export function App() {
                   displayOptions={displayOptions}
                   hasRawBackgroundAvailable={hasRawBackgroundAvailable}
                   hasHollomonFit={Boolean(tensileResult?.hollomonFit)}
+                  yieldMode={activeSpecimen.params.yieldMode ?? 'offset'}
+                  hollomonUnavailableReason={
+                    tensileResult && !tensileResult.hollomonStatus.applicable
+                      ? tensileResult.hollomonStatus.reason
+                      : null
+                  }
                   publicationPlotConfig={finePublicationConfig}
                   onChangeDisplayOptions={setDisplayOptions}
                   onChangePublicationPlotConfig={setFinePublicationConfig}

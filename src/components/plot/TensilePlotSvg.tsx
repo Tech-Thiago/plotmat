@@ -196,7 +196,10 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
       !isMultiCurve &&
       activeIsVisible &&
       displayOptions.showRawCurve &&
-      (params.smoothing.enabled || params.toeCorrection);
+      (params.smoothing.enabled ||
+        params.toeCorrection ||
+        Boolean(params.zeroInitialLoad) ||
+        (params.machineStiffnessKnPerMm ?? 0) > 0);
 
     const showTrueCurve =
       displayOptions.showTrueCurve &&
@@ -332,17 +335,16 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
         : '',
     }));
 
-    const fitMinDisplay = result.elasticFit.range[0] * factor;
-    const fitMaxDisplay = result.elasticFit.range[1] * factor;
+    const fitMinDisplay = result.modulusLine.x1 * factor;
+    const fitMaxDisplay = result.modulusLine.x2 * factor;
     const fitX1 = plotXScale(fitMinDisplay);
     const fitX2 = plotXScale(fitMaxDisplay);
 
-    const fitLineY1 =
-      result.elasticFit.slope * result.elasticFit.range[0] +
-      result.elasticFit.intercept;
-    const fitLineY2 =
-      result.elasticFit.slope * result.elasticFit.range[1] +
-      result.elasticFit.intercept;
+    const fitLineY1 = result.modulusLine.y1;
+    const fitLineY2 = result.modulusLine.y2;
+
+    const isOffsetYield = result.yieldMode === 'offset';
+    const isLudersYield = result.yieldMode === 'luders';
 
     const offsetStartDisplay = result.offsetLine.startX * factor;
     const offsetEndDisplay = result.offsetLine.endX * factor;
@@ -357,6 +359,14 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
       result.yieldStrain !== null ? plotXScale(result.yieldStrain * factor) : null;
     const yieldCy =
       result.yieldStrengthMPa !== null ? plotYScale(result.yieldStrengthMPa) : null;
+    const upperYieldCx =
+      isLudersYield && result.upperYieldStrain !== null
+        ? plotXScale(result.upperYieldStrain * factor)
+        : null;
+    const upperYieldCy =
+      isLudersYield && result.upperYieldMpa !== null
+        ? plotYScale(result.upperYieldMpa)
+        : null;
     const utsCx = plotXScale(result.uniformStrain * factor);
     const utsCy = plotYScale(result.utsMPa);
 
@@ -421,21 +431,59 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
       yieldSubscript?: string;
     }
 
+    const isModulusFallback =
+      result.modulusMode !== 'linear' &&
+      result.warnings.some((w) => w.code === 'MODULUS_RANGE_OUT_OF_BOUNDS');
+
+    const elasticLegendLabel = isModulusFallback
+      ? 'Regressão linear (fallback)'
+      : result.modulusMode === 'chord'
+        ? 'Módulo cordal (ISO 527)'
+        : result.modulusMode === 'secant'
+          ? 'Módulo secante (ASTM D638)'
+          : 'Ajuste elástico (E)';
+
     const markerLegendItems: LegendEntry[] = activeIsVisible
       ? [
-          ...(displayOptions.showOffsetLine &&
-          yieldCx !== null &&
-          yieldCy !== null
+          ...(displayOptions.showOffsetLine && isLudersYield
             ? [
-                {
-                  key: 'marker-yield',
-                  label: `Escoamento (\u03C3${offsetSubscript})`,
-                  color: '#dc2626',
-                  kind: 'dot' as const,
-                  yieldSubscript: offsetSubscript,
-                },
+                ...(upperYieldCx !== null && upperYieldCy !== null
+                  ? [
+                      {
+                        key: 'marker-yield-upper',
+                        label: 'Escoamento sup. (ReH)',
+                        color: '#dc2626',
+                        kind: 'dot' as const,
+                      },
+                    ]
+                  : []),
+                ...(yieldCx !== null && yieldCy !== null
+                  ? [
+                      {
+                        key: 'marker-yield-lower',
+                        label: 'Escoamento inf. (ReL)',
+                        color: '#ea580c',
+                        kind: 'dot' as const,
+                      },
+                    ]
+                  : []),
               ]
-            : []),
+            : displayOptions.showOffsetLine &&
+                yieldCx !== null &&
+                yieldCy !== null
+              ? [
+                  {
+                    key: 'marker-yield',
+                    label:
+                      result.yieldMode === 'zero_slope'
+                        ? 'Escoamento (dσ/dε = 0)'
+                        : `Escoamento (\u03C3${offsetSubscript})`,
+                    color: '#dc2626',
+                    kind: 'dot' as const,
+                    ...(isOffsetYield ? { yieldSubscript: offsetSubscript } : {}),
+                  },
+                ]
+              : []),
           ...(displayOptions.showUtsMarker
             ? [
                 {
@@ -516,11 +564,11 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
               : []),
             {
               key: 'elastic-fit',
-              label: 'Ajuste elástico (E)',
+              label: elasticLegendLabel,
               color: '#2563eb',
               kind: 'line' as const,
             },
-            ...(displayOptions.showOffsetLine
+            ...(displayOptions.showOffsetLine && isOffsetYield
               ? [
                   {
                     key: 'offset-line',
@@ -620,20 +668,29 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
 
     const maxProcessedXMmMm =
       result.processedSeries.x[result.processedSeries.x.length - 1] ?? 0.01;
-    const rawInsetEndMmMm = Math.max(
-      result.elasticFit.range[1] * 2.5,
-      (result.yieldStrain ?? result.elasticFit.range[1]) * 1.4,
+    const elasticRefEndMmMm = Math.max(
+      result.elasticFit.range[1],
+      result.modulusLine.x2,
     );
-    const insetStartMmMm = Math.min(0, result.elasticFit.range[0]);
+    const rawInsetEndMmMm = Math.max(
+      elasticRefEndMmMm * 2.5,
+      (result.yieldStrain ?? elasticRefEndMmMm) * 1.4,
+      (result.upperYieldStrain ?? elasticRefEndMmMm) * 1.4,
+    );
+    const insetStartMmMm = Math.min(
+      0,
+      result.elasticFit.range[0],
+      result.modulusLine.x1,
+    );
     let insetEndMmMm = Math.min(maxProcessedXMmMm, rawInsetEndMmMm);
     if (insetEndMmMm <= insetStartMmMm) {
-      insetEndMmMm = Math.max(result.elasticFit.range[1] * 1.5, insetStartMmMm + 0.001);
+      insetEndMmMm = Math.max(elasticRefEndMmMm * 1.5, insetStartMmMm + 0.001);
     }
 
     const insetXMinDisplay = insetStartMmMm * factor;
     const insetXMaxDisplay = insetEndMmMm * factor;
 
-    let insetMaxY = 0;
+    let insetMaxY = Math.max(result.modulusLine.y1, result.modulusLine.y2);
     for (let i = 0; i < result.processedSeries.x.length; i += 1) {
       if (result.processedSeries.x[i] <= insetEndMmMm * 1.05) {
         if (yValues[i] > insetMaxY) insetMaxY = yValues[i];
@@ -645,6 +702,14 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
       result.yieldStrain <= insetEndMmMm * 1.05
     ) {
       insetMaxY = Math.max(insetMaxY, result.yieldStrengthMPa);
+    }
+    if (
+      isLudersYield &&
+      result.upperYieldMpa !== null &&
+      result.upperYieldStrain !== null &&
+      result.upperYieldStrain <= insetEndMmMm * 1.05
+    ) {
+      insetMaxY = Math.max(insetMaxY, result.upperYieldMpa);
     }
     if (insetMaxY <= 0) insetMaxY = yMax * 0.4;
 
@@ -675,6 +740,14 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
     const insetYieldCy =
       result.yieldStrengthMPa !== null
         ? insetYScale(result.yieldStrengthMPa)
+        : null;
+    const insetUpperYieldCx =
+      isLudersYield && result.upperYieldStrain !== null
+        ? insetXScale(result.upperYieldStrain * factor)
+        : null;
+    const insetUpperYieldCy =
+      isLudersYield && result.upperYieldMpa !== null
+        ? insetYScale(result.upperYieldMpa)
         : null;
 
     const labelHaloProps = {
@@ -937,8 +1010,8 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
             />
           )}
 
-          {/* Reta auxiliar tracejada do offset (amostra ativa) */}
-          {activeIsVisible && displayOptions.showOffsetLine && (
+          {/* Reta auxiliar tracejada do offset (apenas no modo offset) */}
+          {activeIsVisible && displayOptions.showOffsetLine && isOffsetYield && (
             <line
               x1={plotXScale(offsetStartDisplay)}
               y1={plotYScale(offsetStartY)}
@@ -950,7 +1023,21 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
             />
           )}
 
-          {/* Marcador do ponto de escoamento (amostra ativa) */}
+          {/* Marcador(es) de escoamento (amostra ativa) */}
+          {activeIsVisible &&
+            displayOptions.showOffsetLine &&
+            isLudersYield &&
+            upperYieldCx !== null &&
+            upperYieldCy !== null && (
+              <circle
+                cx={upperYieldCx}
+                cy={upperYieldCy}
+                r={4.5}
+                fill="#dc2626"
+                stroke="#ffffff"
+                strokeWidth={2}
+              />
+            )}
           {activeIsVisible &&
             displayOptions.showOffsetLine &&
             yieldCx !== null &&
@@ -959,7 +1046,7 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
                 cx={yieldCx}
                 cy={yieldCy}
                 r={4.5}
-                fill="#dc2626"
+                fill={isLudersYield ? '#ea580c' : '#dc2626'}
                 stroke="#ffffff"
                 strokeWidth={2}
               />
@@ -1118,7 +1205,7 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
                 strokeWidth={2}
               />
 
-              {displayOptions.showOffsetLine && (
+              {displayOptions.showOffsetLine && isOffsetYield && (
                 <line
                   x1={insetXScale(offsetStartDisplay)}
                   y1={insetYScale(offsetStartY)}
@@ -1131,13 +1218,27 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
               )}
 
               {displayOptions.showOffsetLine &&
+                isLudersYield &&
+                insetUpperYieldCx !== null &&
+                insetUpperYieldCy !== null && (
+                  <circle
+                    cx={insetUpperYieldCx}
+                    cy={insetUpperYieldCy}
+                    r={3.5}
+                    fill="#dc2626"
+                    stroke="#ffffff"
+                    strokeWidth={1.6}
+                  />
+                )}
+
+              {displayOptions.showOffsetLine &&
                 insetYieldCx !== null &&
                 insetYieldCy !== null && (
                   <circle
                     cx={insetYieldCx}
                     cy={insetYieldCy}
                     r={3.5}
-                    fill="#dc2626"
+                    fill={isLudersYield ? '#ea580c' : '#dc2626'}
                     stroke="#ffffff"
                     strokeWidth={1.6}
                   />

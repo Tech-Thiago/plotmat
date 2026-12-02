@@ -67,6 +67,7 @@ function cloneParams(params: TensileParams): TensileParams {
     smoothing: { ...params.smoothing },
     elasticRange: params.elasticRange ? [...params.elasticRange] : null,
     hollomonRange: params.hollomonRange ? [...params.hollomonRange] : null,
+    chordRange: params.chordRange ? [...params.chordRange] : undefined,
   };
 }
 
@@ -592,7 +593,11 @@ export function useTensileWorkspace() {
       if (!source) return prev;
       return prev.map((s) => {
         if (s.id === sourceId) return s;
-        const toeFlipped = s.params.toeCorrection !== source.params.toeCorrection;
+        const resetElasticRange =
+          s.params.toeCorrection !== source.params.toeCorrection ||
+          s.params.zeroInitialLoad !== source.params.zeroInitialLoad ||
+          s.params.machineStiffnessKnPerMm !==
+            source.params.machineStiffnessKnPerMm;
         const nextParams: TensileParams = {
           ...s.params,
           smoothing: { ...source.params.smoothing },
@@ -600,7 +605,15 @@ export function useTensileWorkspace() {
           yieldOffset: source.params.yieldOffset,
           trimPostFracture: source.params.trimPostFracture,
           postFractureDropPercent: source.params.postFractureDropPercent,
-          elasticRange: toeFlipped ? null : s.params.elasticRange,
+          modulusMode: source.params.modulusMode,
+          chordRange: source.params.chordRange
+            ? [...source.params.chordRange]
+            : undefined,
+          secantStrain: source.params.secantStrain,
+          yieldMode: source.params.yieldMode,
+          zeroInitialLoad: source.params.zeroInitialLoad,
+          machineStiffnessKnPerMm: source.params.machineStiffnessKnPerMm,
+          elasticRange: resetElasticRange ? null : s.params.elasticRange,
         };
         const evaluated = evaluateSpecimen(
           s.parsedTable,

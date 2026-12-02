@@ -20,10 +20,21 @@ import {
 } from '../../core/units/index.ts';
 import type {
   HollomonFitResult,
+  HollomonStatus,
   TensileInput,
+  TensileModulusMode,
   TensileParams,
   TensileResult,
+  TensileYieldMode,
 } from './schema.ts';
+
+interface EngineeringConversionResult {
+  strain: number[];
+  stress: number[];
+  dispMm: number[] | null;
+  forceKn: number[] | null;
+  gaugeLengthMm: number | null;
+}
 
 function validateInputVectors(
   rawX: readonly number[],
@@ -48,10 +59,37 @@ function validateInputVectors(
   }
 }
 
-function convertInputToEngineering(input: TensileInput): {
-  strain: number[];
-  stress: number[];
-} {
+function validateOptionalParams(params: TensileParams): void {
+  if (
+    params.machineStiffnessKnPerMm !== undefined &&
+    (!Number.isFinite(params.machineStiffnessKnPerMm) ||
+      params.machineStiffnessKnPerMm < 0)
+  ) {
+    throw new Error(
+      'A rigidez da máquina (machineStiffnessKnPerMm) deve ser um número finito não negativo.',
+    );
+  }
+  if (params.chordRange !== undefined) {
+    const [e1, e2] = params.chordRange;
+    if (!Number.isFinite(e1) || !Number.isFinite(e2) || e2 <= e1) {
+      throw new Error(
+        'O intervalo do módulo cordal (chordRange) deve conter [eps1, eps2] finitos com eps2 > eps1.',
+      );
+    }
+  }
+  if (
+    params.secantStrain !== undefined &&
+    (!Number.isFinite(params.secantStrain) || params.secantStrain <= 0)
+  ) {
+    throw new Error(
+      'A deformação do módulo secante (secantStrain) deve ser finita e maior que zero.',
+    );
+  }
+}
+
+function convertInputToEngineering(
+  input: TensileInput,
+): EngineeringConversionResult {
   validateInputVectors(input.rawX, input.rawY);
 
   if (input.inputMode === 'force-displacement') {
@@ -61,18 +99,25 @@ function convertInputToEngineering(input: TensileInput): {
       input.specimen.gaugeLengthUnit,
     );
 
-    const strain = input.rawX.map(
-      (disp) => toMillimeters(disp, input.xUnit) / gaugeLengthMm,
+    const dispMm = input.rawX.map((disp) => toMillimeters(disp, input.xUnit));
+    const forceNewtons = input.rawY.map((force) =>
+      toNewtons(force, input.yUnit),
     );
-    const stress = input.rawY.map(
-      (force) => toNewtons(force, input.yUnit) / areaMm2,
-    );
-    return { strain, stress };
+    const forceKn = forceNewtons.map((f) => f / 1000);
+    const strain = dispMm.map((d) => d / gaugeLengthMm);
+    const stress = forceNewtons.map((f) => f / areaMm2);
+    return { strain, stress, dispMm, forceKn, gaugeLengthMm };
   }
 
   const strain = input.rawX.map((eps) => toStrainRatio(eps, input.xUnit));
   const stress = input.rawY.map((sigma) => toMPa(sigma, input.yUnit));
-  return { strain, stress };
+  return {
+    strain,
+    stress,
+    dispMm: null,
+    forceKn: null,
+    gaugeLengthMm: null,
+  };
 }
 
 function findPeakStressIndex(stress: readonly number[]): number {
@@ -88,8 +133,87 @@ function findPeakStressIndex(stress: readonly number[]): number {
 }
 
 /**
- * Estima automaticamente uma janela linear conservadora na porção elástica pré-UTS,
- * evitando tanto acomodação inicial (*toe region*) quanto escoamento plástico.
+ * Interpola linearmente o valor de `y` em `targetX` percorrendo os segmentos
+ * em ordem crescente de índice. Retorna `null` se a curva não cruzar `targetX`.
+ */
+function interpolateYAtX(
+  x: readonly number[],
+  y: readonly number[],
+  targetX: number,
+): number | null {
+  for (let i = 0; i < x.length - 1; i += 1) {
+    const x0 = x[i];
+    const x1 = x[i + 1];
+    const y0 = y[i];
+    const y1 = y[i + 1];
+    if (
+      !Number.isFinite(x0) ||
+      !Number.isFinite(x1) ||
+      !Number.isFinite(y0) ||
+      !Number.isFinite(y1)
+    ) {
+      continue;
+    }
+    if (x0 === targetX) {
+      return y0;
+    }
+    if ((x0 < targetX && targetX <= x1) || (x0 > targetX && targetX >= x1)) {
+      const denom = x1 - x0;
+      if (denom === 0) {
+        return y0;
+      }
+      const t = (targetX - x0) / denom;
+      return y0 + t * (y1 - y0);
+    }
+  }
+  if (x.length > 0 && x[x.length - 1] === targetX && Number.isFinite(y[y.length - 1])) {
+    return y[y.length - 1];
+  }
+  return null;
+}
+
+function medianOf(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) {
+    return sorted[mid];
+  }
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function computeHalfAsymmetry(
+  xs: readonly number[],
+  ys: readonly number[],
+  fullSlope: number,
+): number {
+  const n = xs.length;
+  if (n < 4) {
+    return 0;
+  }
+  const mid = Math.floor(n / 2);
+  const halfSlope = (start: number, end: number): number => {
+    const count = end - start;
+    if (count >= 3) {
+      try {
+        return linearRegression(xs.slice(start, end), ys.slice(start, end))
+          .slope;
+      } catch {
+        // Fallback para inclinação secante da metade
+      }
+    }
+    const dx = xs[end - 1] - xs[start];
+    return dx !== 0 ? (ys[end - 1] - ys[start]) / dx : fullSlope;
+  };
+
+  const s1 = halfSlope(0, mid);
+  const s2 = halfSlope(mid, n);
+  return Math.abs(s2 - s1) / Math.max(Math.abs(fullSlope), 1e-12);
+}
+
+/**
+ * Estima automaticamente a janela linear mais representativa do trecho elástico,
+ * varrendo sub-janelas entre ~5% e ~55% do UTS para evitar acomodação inicial
+ * (*toe region*) e o início da curvatura plástica.
  */
 function estimateElasticRange(
   strain: readonly number[],
@@ -99,22 +223,40 @@ function estimateElasticRange(
   const utsStress = stress[utsIdx];
   const searchEnd = Math.max(2, utsIdx);
 
-  const collectBand = (minFraction: number, maxFraction: number): number[] => {
-    const indices: number[] = [];
+  const collectContiguousBand = (
+    minFraction: number,
+    maxFraction: number,
+  ): number[] => {
+    let firstIdx = -1;
     for (let i = 0; i <= searchEnd; i += 1) {
-      if (
-        stress[i] >= utsStress * minFraction &&
-        stress[i] <= utsStress * maxFraction
-      ) {
-        indices.push(i);
+      if (stress[i] >= utsStress * minFraction) {
+        firstIdx = i;
+        break;
       }
+    }
+    if (firstIdx === -1) {
+      return [];
+    }
+    let stopIdx = searchEnd + 1;
+    for (let j = firstIdx + 1; j <= searchEnd; j += 1) {
+      if (stress[j] > utsStress * maxFraction) {
+        stopIdx = j;
+        break;
+      }
+    }
+    const indices: number[] = [];
+    for (let i = firstIdx; i < stopIdx; i += 1) {
+      indices.push(i);
     }
     return indices;
   };
 
-  let band = collectBand(0.05, 0.7);
+  let band = collectContiguousBand(0.05, 0.58);
+  if (band.length < 4) {
+    band = collectContiguousBand(0.02, 0.7);
+  }
   if (band.length < 3) {
-    band = collectBand(0, 0.8);
+    band = collectContiguousBand(0, 0.85);
   }
   if (band.length < 3) {
     band = Array.from(
@@ -123,26 +265,33 @@ function estimateElasticRange(
     );
   }
 
-  if (band.length <= 3) {
+  if (band.length <= 4) {
     return [strain[band[0]], strain[band[band.length - 1]]];
   }
 
-  const winLen = Math.max(
-    3,
-    Math.min(20, Math.floor(band.length * 0.35)),
+  const probeLen = Math.max(
+    4,
+    Math.min(16, Math.round(band.length * 0.22)),
   );
+  const maxWindows = 120;
+  const step = Math.max(1, Math.floor((band.length - probeLen) / maxWindows));
 
-  interface WindowFit {
+  interface WindowCandidate {
+    bandStart: number;
+    bandEnd: number;
     range: [number, number];
     slope: number;
     r2: number;
+    asym: number;
+    smoothSlope: number;
+    neighborSpread: number;
   }
 
-  const candidates: WindowFit[] = [];
-  for (let start = 0; start <= band.length - winLen; start += 1) {
+  const candidates: WindowCandidate[] = [];
+  for (let start = 0; start <= band.length - probeLen; start += step) {
     const subX: number[] = [];
     const subY: number[] = [];
-    for (let k = start; k < start + winLen; k += 1) {
+    for (let k = start; k < start + probeLen; k += 1) {
       const idx = band[k];
       subX.push(strain[idx]);
       subY.push(stress[idx]);
@@ -151,9 +300,14 @@ function estimateElasticRange(
       const fit = linearRegression(subX, subY);
       if (fit.slope > 0) {
         candidates.push({
+          bandStart: start,
+          bandEnd: start + probeLen - 1,
           range: fit.range,
           slope: fit.slope,
           r2: fit.r2,
+          asym: computeHalfAsymmetry(subX, subY, fit.slope),
+          smoothSlope: fit.slope,
+          neighborSpread: 0,
         });
       }
     } catch {
@@ -165,36 +319,191 @@ function estimateElasticRange(
     return [strain[band[0]], strain[band[band.length - 1]]];
   }
 
-  const pickBest = (pool: readonly WindowFit[]): WindowFit => {
-    let best = pool[0];
-    for (let i = 1; i < pool.length; i += 1) {
-      if (pool[i].slope > best.slope) {
-        best = pool[i];
-      }
+  const rad = candidates.length >= 7 ? 2 : candidates.length >= 3 ? 1 : 0;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const lo = Math.max(0, i - rad);
+    const hi = Math.min(candidates.length - 1, i + rad);
+    const slopes: number[] = [];
+    for (let j = lo; j <= hi; j += 1) {
+      slopes.push(candidates[j].slope);
     }
-    return best;
+    const med = medianOf(slopes);
+    candidates[i].smoothSlope = med;
+    const minS = Math.min(...slopes);
+    const maxS = Math.max(...slopes);
+    candidates[i].neighborSpread = (maxS - minS) / Math.max(med, 1e-12);
+  }
+
+  const buildIndexSpanVectors = (
+    startIdx: number,
+    endIdx: number,
+  ): { xs: number[]; ys: number[] } => {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let i = startIdx; i <= endIdx; i += 1) {
+      xs.push(strain[i]);
+      ys.push(stress[i]);
+    }
+    return { xs, ys };
   };
 
-  const ultraLinear = candidates.filter((c) => c.r2 >= 0.999);
-  if (ultraLinear.length > 0) {
-    return pickBest(ultraLinear).range;
-  }
-
-  const linear = candidates.filter((c) => c.r2 >= 0.99);
-  if (linear.length > 0) {
-    return pickBest(linear).range;
-  }
-
-  let fallbackBest = candidates[0];
-  let fallbackScore = -Infinity;
-  for (const candidate of candidates) {
-    const score = candidate.slope * Math.pow(Math.max(0, candidate.r2), 4);
-    if (score > fallbackScore) {
-      fallbackScore = score;
-      fallbackBest = candidate;
+  // Regime 1: Curvas ultra-lineares analíticas (1 - R² <= 1e-8)
+  const ultraLinearIndices: number[] = [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    if (1 - candidates[i].r2 <= 1e-8 && candidates[i].asym <= 0.005) {
+      ultraLinearIndices.push(i);
     }
   }
-  return fallbackBest.range;
+
+  if (ultraLinearIndices.length > 0) {
+    let bestIdx = ultraLinearIndices[0];
+    for (let i = 1; i < ultraLinearIndices.length; i += 1) {
+      const idx = ultraLinearIndices[i];
+      const cur = candidates[idx];
+      const best = candidates[bestIdx];
+      if (
+        cur.smoothSlope > best.smoothSlope * (1 + 1e-6) ||
+        (Math.abs(cur.smoothSlope - best.smoothSlope) <=
+          best.smoothSlope * 1e-6 &&
+          (cur.r2 > best.r2 || (cur.r2 === best.r2 && cur.asym < best.asym)))
+      ) {
+        bestIdx = idx;
+      }
+    }
+
+    const best = candidates[bestIdx];
+    const refSlope = best.smoothSlope;
+    const minR2Expand = Math.max(1 - 1e-8, best.r2 - 1e-9);
+    let leftPt = band[best.bandStart];
+    let rightPt = band[best.bandEnd];
+    const minBandPt = band[0];
+    const maxBandPt = band[band.length - 1];
+
+    const canExpandUltra = (a: number, b: number): boolean => {
+      const { xs, ys } = buildIndexSpanVectors(a, b);
+      try {
+        const merged = linearRegression(xs, ys);
+        const mergedAsym = computeHalfAsymmetry(xs, ys, merged.slope);
+        return (
+          merged.r2 >= minR2Expand &&
+          mergedAsym <= 0.005 &&
+          Math.abs(merged.slope - refSlope) / refSlope <= 0.002
+        );
+      } catch {
+        return false;
+      }
+    };
+
+    while (rightPt < maxBandPt && canExpandUltra(leftPt, rightPt + 1)) {
+      rightPt += 1;
+    }
+    while (leftPt > minBandPt && canExpandUltra(leftPt - 1, rightPt)) {
+      leftPt -= 1;
+    }
+
+    return [strain[leftPt], strain[rightPt]];
+  }
+
+  // Regime 2: Curvas com ruído, toe region longa ou comportamento polimérico
+  let poolIndices = candidates
+    .map((_, idx) => idx)
+    .filter((idx) => candidates[idx].r2 >= 0.995);
+  if (poolIndices.length === 0) {
+    poolIndices = candidates
+      .map((_, idx) => idx)
+      .filter((idx) => candidates[idx].r2 >= 0.98);
+  }
+  if (poolIndices.length === 0) {
+    poolIndices = candidates
+      .map((_, idx) => idx)
+      .filter((idx) => candidates[idx].r2 >= 0.95);
+  }
+  if (poolIndices.length === 0) {
+    poolIndices = candidates.map((_, idx) => idx);
+  }
+
+  const stablePool = poolIndices.filter((idx) => candidates[idx].asym <= 0.25);
+  const slopeRefPool = stablePool.length > 0 ? stablePool : poolIndices;
+  let maxSmoothSlope = 0;
+  for (const idx of slopeRefPool) {
+    if (candidates[idx].smoothSlope > maxSmoothSlope) {
+      maxSmoothSlope = candidates[idx].smoothSlope;
+    }
+  }
+  maxSmoothSlope = Math.max(maxSmoothSlope, 1e-12);
+
+  let bestIdx = poolIndices[0];
+  let bestScore = -Infinity;
+  for (const idx of poolIndices) {
+    const c = candidates[idx];
+    const slopeTerm = Math.min(1.05, c.smoothSlope / maxSmoothSlope);
+    const linearityTerm = 1 / (0.002 + Math.max(0, 1 - c.r2));
+    const penalty = (1 + 2.5 * c.asym) * (1 + 2.0 * c.neighborSpread);
+    const score = (slopeTerm * linearityTerm) / penalty;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = idx;
+    }
+  }
+
+  const best = candidates[bestIdx];
+  const refSlope = best.smoothSlope;
+  let leftPt = band[best.bandStart];
+  let rightPt = band[best.bandEnd];
+  const minPt = Math.max(0, band[0] - 1);
+  const maxPt = Math.min(utsIdx, band[band.length - 1]);
+
+  const canExpandNoisy = (
+    a: number,
+    b: number,
+    edgeA: number,
+    edgeB: number,
+  ): boolean => {
+    try {
+      if (edgeB - edgeA + 1 >= 3) {
+        const edge = buildIndexSpanVectors(edgeA, edgeB);
+        const edgeFit = linearRegression(edge.xs, edge.ys);
+        if (Math.abs(edgeFit.slope - refSlope) / refSlope > 0.1) {
+          return false;
+        }
+      }
+      const { xs, ys } = buildIndexSpanVectors(a, b);
+      const merged = linearRegression(xs, ys);
+      const mergedAsym = computeHalfAsymmetry(xs, ys, merged.slope);
+      return (
+        merged.r2 >= Math.max(0.96, best.r2 - 0.015) &&
+        mergedAsym <= 0.12 &&
+        Math.abs(merged.slope - refSlope) / refSlope <= 0.08
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  while (
+    rightPt < maxPt &&
+    canExpandNoisy(
+      leftPt,
+      rightPt + 1,
+      Math.max(leftPt, rightPt + 1 - probeLen + 1),
+      rightPt + 1,
+    )
+  ) {
+    rightPt += 1;
+  }
+  while (
+    leftPt > minPt &&
+    canExpandNoisy(
+      leftPt - 1,
+      rightPt,
+      leftPt - 1,
+      Math.min(rightPt, leftPt - 1 + probeLen - 1),
+    )
+  ) {
+    leftPt -= 1;
+  }
+
+  return [strain[leftPt], strain[rightPt]];
 }
 
 /**
@@ -229,6 +538,242 @@ function computeToughnessFromZeroStrain(
 }
 
 /**
+ * Detecta escorregamento de garra (*grip slip*) durante a subida elástica
+ * antes do escoamento/UTS: queda brusca relativa (> 5%) e absoluta significativa
+ * frente à escala do ensaio e ao ruído local, seguida de retomada positiva acima do pico.
+ */
+function detectGripSlip(
+  strain: readonly number[],
+  stress: readonly number[],
+  stopIdx: number,
+  utsIdx: number,
+  utsMPa: number,
+  localNoiseSigma = 0,
+): { strain: number; dropPercent: number } | null {
+  if (utsMPa <= 0 || stopIdx < 2) {
+    return null;
+  }
+  const minAbsoluteDrop = Math.max(0.02 * utsMPa, 4 * localNoiseSigma);
+  let peakStress = stress[0];
+  let i = 1;
+  while (i <= stopIdx) {
+    const s = stress[i];
+    if (s >= peakStress) {
+      peakStress = s;
+      i += 1;
+      continue;
+    }
+
+    if (peakStress >= 0.08 * utsMPa && s < peakStress * 0.95) {
+      let troughIdx = i;
+      let troughStress = s;
+      let recovered = false;
+      for (let j = i + 1; j <= utsIdx; j += 1) {
+        if (stress[j] < troughStress) {
+          troughStress = stress[j];
+          troughIdx = j;
+        }
+        if (stress[j] > peakStress) {
+          recovered = true;
+          break;
+        }
+      }
+      const dropMpa = peakStress - troughStress;
+      if (recovered && dropMpa / peakStress > 0.05 && dropMpa >= minAbsoluteDrop) {
+        const dropPercent = (dropMpa / peakStress) * 100;
+        return { strain: strain[troughIdx], dropPercent };
+      }
+    }
+    i += 1;
+  }
+  return null;
+}
+
+/**
+ * Detecta o primeiro máximo local real (derivada suavizada cruzando de positivo
+ * para negativo) após a região elástica para polímeros dúcteis (ASTM D638 / ISO 527).
+ */
+function detectZeroSlopeYield(
+  strain: readonly number[],
+  stress: readonly number[],
+  elasticEndStrain: number,
+  utsMPa: number,
+): { strain: number; stress: number; index: number } | null {
+  const n = strain.length;
+  if (n < 5) {
+    return null;
+  }
+
+  let sgWin = Math.round(n * 0.03);
+  if (sgWin % 2 === 0) sgWin += 1;
+  sgWin = Math.max(5, Math.min(11, sgWin));
+  if (sgWin > n) {
+    sgWin = n % 2 === 1 ? n : n - 1;
+  }
+  const ySmooth =
+    sgWin >= 5 ? savitzkyGolay(stress, sgWin, 2) : [...stress];
+
+  const deriv = new Array<number>(n).fill(0);
+  for (let i = 1; i < n - 1; i += 1) {
+    const dx = strain[i + 1] - strain[i - 1];
+    deriv[i] = dx !== 0 ? (ySmooth[i + 1] - ySmooth[i - 1]) / dx : 0;
+  }
+
+  let startIdx = 1;
+  for (let i = 1; i < n - 2; i += 1) {
+    if (strain[i] >= elasticEndStrain) {
+      startIdx = i;
+      break;
+    }
+  }
+
+  for (let k = startIdx; k < n - 2; k += 1) {
+    const d0 = deriv[k];
+    const d1 = deriv[k + 1];
+    if (!(d0 > 0 && d1 <= 0)) {
+      continue;
+    }
+
+    // Confirma queda sustentada após o cruzamento (evita micro-ruído residual)
+    let hasNegativeAfter = d1 < 0;
+    if (!hasNegativeAfter && k + 2 < n - 1 && deriv[k + 2] < 0) {
+      hasNegativeAfter = true;
+    }
+    if (!hasNegativeAfter) {
+      continue;
+    }
+
+    const peakSmooth = Math.max(ySmooth[k], ySmooth[k + 1]);
+    if (peakSmooth < 0.25 * utsMPa) {
+      continue;
+    }
+
+    let minAfter = peakSmooth;
+    let belowCount = 0;
+    for (let j = k + 2; j < n; j += 1) {
+      if (ySmooth[j] > peakSmooth) {
+        break;
+      }
+      if (ySmooth[j] < minAfter) {
+        minAfter = ySmooth[j];
+      }
+      belowCount += 1;
+    }
+
+    const minDrop = Math.max(0.005 * peakSmooth, 0.01 * utsMPa);
+    if (belowCount < 2 || peakSmooth - minAfter < minDrop) {
+      continue;
+    }
+
+    const denom = d0 - d1;
+    const t = denom !== 0 ? d0 / denom : 0;
+    const zeroStrain = strain[k] + t * (strain[k + 1] - strain[k]);
+    const interpStress = interpolateYAtX(strain, stress, zeroStrain);
+
+    let localBestIdx = k;
+    for (
+      let idx = Math.max(0, k - 2);
+      idx <= Math.min(n - 1, k + 2);
+      idx += 1
+    ) {
+      if (stress[idx] > stress[localBestIdx]) {
+        localBestIdx = idx;
+      }
+    }
+
+    const yieldStress =
+      interpStress !== null && interpStress >= stress[localBestIdx] * 0.995
+        ? interpStress
+        : stress[localBestIdx];
+    const yieldStrain =
+      interpStress !== null && interpStress >= stress[localBestIdx] * 0.995
+        ? zeroStrain
+        : strain[localBestIdx];
+
+    return {
+      strain: yieldStrain,
+      stress: yieldStress,
+      index: localBestIdx,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Detecta escoamento descontínuo (bandas de Lüders) em aços baixo carbono:
+ * limite superior ($R_{eH}$) e limite inferior ($R_{eL}$).
+ */
+function detectLudersYield(
+  strain: readonly number[],
+  stress: readonly number[],
+  elasticEndStrain: number,
+  utsIdx: number,
+  utsMPa: number,
+): {
+  upperYieldMpa: number;
+  lowerYieldMpa: number;
+  lowerYieldStrain: number;
+  upperIndex: number;
+  ludersEndStrain: number;
+} | null {
+  const n = stress.length;
+  if (n < 5) {
+    return null;
+  }
+
+  let startIdx = 1;
+  for (let i = 1; i < n - 2; i += 1) {
+    if (strain[i] >= elasticEndStrain) {
+      startIdx = i;
+      break;
+    }
+  }
+
+  for (let i = startIdx; i < n - 2; i += 1) {
+    if (!(stress[i] >= stress[i - 1] && stress[i] > stress[i + 1])) {
+      continue;
+    }
+
+    const candidateUpper = stress[i];
+    if (candidateUpper < 0.15 * utsMPa) {
+      continue;
+    }
+
+    let minAfter = candidateUpper;
+    let minIdx = i + 1;
+    let plateauEndIdx = i + 1;
+    let belowCount = 0;
+
+    for (let j = i + 1; j <= utsIdx; j += 1) {
+      if (stress[j] >= candidateUpper) {
+        plateauEndIdx = j;
+        break;
+      }
+      belowCount += 1;
+      plateauEndIdx = j;
+      if (stress[j] < minAfter) {
+        minAfter = stress[j];
+        minIdx = j;
+      }
+    }
+
+    const requiredDrop = Math.max(0.02 * candidateUpper, 0.015 * utsMPa);
+    if (belowCount >= 2 && candidateUpper - minAfter >= requiredDrop) {
+      return {
+        upperYieldMpa: candidateUpper,
+        lowerYieldMpa: minAfter,
+        lowerYieldStrain: strain[minIdx],
+        upperIndex: i,
+        ludersEndStrain: strain[plateauEndIdx],
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Executa a análise completa de um Ensaio de Tração uniaxial a partir de
  * dados brutos e parâmetros de processamento.
  */
@@ -249,10 +794,14 @@ export function computeTensile(
       'O percentual de queda para recorte pós-fratura deve estar entre 0 e 100%.',
     );
   }
+  validateOptionalParams(params);
+
+  const modulusMode: TensileModulusMode = params.modulusMode ?? 'linear';
+  const yieldMode: TensileYieldMode = params.yieldMode ?? 'offset';
 
   const warnings: AnalysisWarning[] = [];
-  const { strain: rawStrain, stress: rawStress } =
-    convertInputToEngineering(input);
+  const converted = convertInputToEngineering(input);
+  const { strain: rawStrain, stress: rawStress } = converted;
 
   const rawSeries: SeriesData = {
     name: input.sampleName ? `${input.sampleName} (Bruta)` : 'Curva Bruta',
@@ -264,14 +813,63 @@ export function computeTensile(
     yUnit: 'MPa',
   };
 
-  let processedStrain = [...rawStrain];
+  let workingStrain = [...rawStrain];
+  let workingStress = [...rawStress];
+  let workingForceKn = converted.forceKn ? [...converted.forceKn] : null;
+
+  // Artefato 1: Pré-carga / célula sem tarar
+  const initialStress = rawStress[0];
+  const rawUtsIdx = findPeakStressIndex(rawStress);
+  const rawUtsStress = rawStress[rawUtsIdx];
+  const hasSignificantInitialOffset =
+    initialStress < 0 ||
+    (rawUtsStress > 0 && Math.abs(initialStress) > 0.02 * rawUtsStress);
+
+  if (hasSignificantInitialOffset) {
+    warnings.push({
+      level: 'warning',
+      code: 'INITIAL_LOAD_OFFSET',
+      message: `Tensão inicial fora de zero detectada (σ₀ = ${initialStress.toFixed(2)} MPa). Verifique a tara da célula de carga ou habilite o zeramento inicial.`,
+    });
+  }
+
+  if (params.zeroInitialLoad === true) {
+    workingStress = workingStress.map((s) => s - initialStress);
+    if (workingForceKn !== null) {
+      const f0 = workingForceKn[0];
+      workingForceKn = workingForceKn.map((f) => f - f0);
+    }
+  }
+
+  // Artefato 2: Rigidez da máquina (compliância) no modo força × deslocamento
+  if (
+    input.inputMode === 'force-displacement' &&
+    params.machineStiffnessKnPerMm !== undefined &&
+    params.machineStiffnessKnPerMm > 0 &&
+    converted.dispMm !== null &&
+    workingForceKn !== null &&
+    converted.gaugeLengthMm !== null
+  ) {
+    const kMaq = params.machineStiffnessKnPerMm;
+    const l0 = converted.gaugeLengthMm;
+    workingStrain = converted.dispMm.map(
+      (disp, idx) => (disp - workingForceKn![idx] / kMaq) / l0,
+    );
+    warnings.push({
+      level: 'info',
+      code: 'MACHINE_COMPLIANCE_APPLIED',
+      message: `Compensação de rigidez da máquina aplicada (K_máq = ${kMaq.toFixed(2)} kN/mm).`,
+    });
+  }
+
+  let processedStrain = workingStrain;
   let processedStress = params.smoothing.enabled
     ? savitzkyGolay(
-        rawStress,
+        workingStress,
         params.smoothing.windowSize,
         params.smoothing.polyOrder,
       )
-    : [...rawStress];
+    : workingStress;
 
   let selectedRange: [number, number];
   if (params.elasticRange !== null) {
@@ -330,12 +928,47 @@ export function computeTensile(
   const utsIdx = findPeakStressIndex(processedStress);
   const utsMPa = processedStress[utsIdx];
 
-  // 2. Recorte automático da cauda pós-fratura (opcional)
+  // Recorte automático da cauda pós-fratura (evita cortar cold drawing de termoplásticos)
   let trimmedPostFracturePoints = 0;
   if (params.trimPostFracture) {
     const threshold = utsMPa * (1 - params.postFractureDropPercent / 100);
+    const coldDrawingFloor = utsMPa * 0.15;
+
     for (let i = utsIdx + 1; i < processedStress.length; i += 1) {
       if (processedStress[i] < threshold) {
+        let isColdDrawing = false;
+        let resumeIdx = i;
+        if (processedStress[i] >= coldDrawingFloor) {
+          let sustainedCount = 0;
+          let lastSustained = i;
+          let recoveredAboveThreshold = false;
+          for (let j = i; j < processedStress.length; j += 1) {
+            if (processedStress[j] >= threshold) {
+              recoveredAboveThreshold = true;
+            }
+            if (processedStress[j] >= coldDrawingFloor) {
+              sustainedCount += 1;
+              lastSustained = j;
+            } else {
+              break;
+            }
+          }
+          const sustainedSpan =
+            processedStrain[lastSustained] - processedStrain[i];
+          if (
+            (sustainedCount >= 3 && sustainedSpan >= 0.03) ||
+            recoveredAboveThreshold
+          ) {
+            isColdDrawing = true;
+            resumeIdx = lastSustained;
+          }
+        }
+
+        if (isColdDrawing) {
+          i = resumeIdx;
+          continue;
+        }
+
         trimmedPostFracturePoints = processedStress.length - i;
         processedStrain = processedStrain.slice(0, i);
         processedStress = processedStress.slice(0, i);
@@ -359,62 +992,187 @@ export function computeTensile(
     yUnit: 'MPa',
   };
 
-  const youngsModulusMPa = elasticFit.slope;
-  const youngsModulusGPa = youngsModulusMPa / 1000;
-  const youngsModulusStdErrorGPa = elasticFit.slopeStandardError / 1000;
+  // Determinação do módulo elástico segundo modulusMode
+  let youngsModulusMPa = elasticFit.slope;
+  let youngsModulusStdErrorGPa = elasticFit.slopeStandardError / 1000;
+  let modulusLine = {
+    x1: elasticFit.range[0],
+    y1: elasticFit.slope * elasticFit.range[0] + elasticFit.intercept,
+    x2: elasticFit.range[1],
+    y2: elasticFit.slope * elasticFit.range[1] + elasticFit.intercept,
+  };
 
+  if (modulusMode === 'chord') {
+    const [e1, e2] = params.chordRange ?? [0.0005, 0.0025];
+    const s1 = interpolateYAtX(processedStrain, processedStress, e1);
+    const s2 = interpolateYAtX(processedStrain, processedStress, e2);
+    if (s1 !== null && s2 !== null && s2 > s1) {
+      youngsModulusMPa = (s2 - s1) / (e2 - e1);
+      youngsModulusStdErrorGPa = 0;
+      modulusLine = { x1: e1, y1: s1, x2: e2, y2: s2 };
+    } else {
+      warnings.push({
+        level: 'warning',
+        code: 'MODULUS_RANGE_OUT_OF_BOUNDS',
+        message: `A curva não cobre a faixa de deformação [${e1.toFixed(4)}, ${e2.toFixed(4)}] mm/mm solicitada para o módulo cordal; mantendo inclinação do ajuste linear.`,
+      });
+    }
+  } else if (modulusMode === 'secant') {
+    const es = params.secantStrain ?? 0.01;
+    const sS = interpolateYAtX(processedStrain, processedStress, es);
+    if (sS !== null && sS > 0) {
+      youngsModulusMPa = sS / es;
+      youngsModulusStdErrorGPa = 0;
+      modulusLine = { x1: 0, y1: 0, x2: es, y2: sS };
+    } else {
+      warnings.push({
+        level: 'warning',
+        code: 'MODULUS_RANGE_OUT_OF_BOUNDS',
+        message: `A curva não atinge a deformação de ${(es * 100).toFixed(2)}% solicitada para o módulo secante; mantendo inclinação do ajuste linear.`,
+      });
+    }
+  }
+
+  const youngsModulusGPa = youngsModulusMPa / 1000;
   const uniformStrain = processedStrain[utsIdx];
 
   const lastIdx = processedStrain.length - 1;
   const fractureStrain = processedStrain[lastIdx];
   const fractureStressMPa = processedStress[lastIdx];
 
-  const offsetSlope = elasticFit.slope;
+  // Reta auxiliar de escoamento (mantida sempre válida para plotagem)
+  const offsetSlope = youngsModulusMPa;
   const offsetIntercept =
-    elasticFit.intercept - elasticFit.slope * params.yieldOffset;
-
-  const intersection = findLineCurveIntersection(
-    processedStrain,
-    processedStress,
-    offsetSlope,
-    offsetIntercept,
-    elasticFit.range[0],
-  );
+    (modulusMode === 'linear' ? elasticFit.intercept : 0) -
+    offsetSlope * params.yieldOffset;
 
   let yieldStrengthMPa: number | null = null;
   let yieldStrain: number | null = null;
+  let upperYieldMpa: number | null = null;
+  let upperYieldStrain: number | null = null;
+  let lowerYieldMpa: number | null = null;
+  let ludersEndStrain: number | null = null;
+  let gripSlipStopIdx = utsIdx;
+  let offsetIntersectionX: number | null = null;
 
-  if (intersection !== null) {
-    yieldStrain = intersection.x;
-    yieldStrengthMPa = intersection.y;
-  } else {
+  if (yieldMode === 'offset') {
+    const intersection = findLineCurveIntersection(
+      processedStrain,
+      processedStress,
+      offsetSlope,
+      offsetIntercept,
+      elasticFit.range[0],
+    );
+    if (intersection !== null) {
+      yieldStrain = intersection.x;
+      yieldStrengthMPa = intersection.y;
+      offsetIntersectionX = intersection.x;
+      gripSlipStopIdx = Math.min(utsIdx, intersection.segmentIndex);
+    } else {
+      warnings.push({
+        level: 'warning',
+        code: 'YIELD_OFFSET_NOT_FOUND',
+        message: `A curva não interceptou a reta auxiliar de escoamento (offset = ${(params.yieldOffset * 100).toFixed(2)}%); comportamento compatível com fratura frágil ou ensaio interrompido.`,
+      });
+    }
+  } else if (yieldMode === 'zero_slope') {
+    const detected = detectZeroSlopeYield(
+      processedStrain,
+      processedStress,
+      elasticFit.range[1],
+      utsMPa,
+    );
+    if (detected !== null) {
+      yieldStrain = detected.strain;
+      yieldStrengthMPa = detected.stress;
+      gripSlipStopIdx = Math.max(0, Math.min(utsIdx, detected.index - 1));
+    } else {
+      warnings.push({
+        level: 'warning',
+        code: 'YIELD_ZERO_SLOPE_NOT_FOUND',
+        message:
+          'Não foi identificado máximo local real pós-elástico com derivada nula (dσ/dε = 0) para o escoamento.',
+      });
+    }
+  } else if (yieldMode === 'luders') {
+    const detected = detectLudersYield(
+      processedStrain,
+      processedStress,
+      elasticFit.range[1],
+      utsIdx,
+      utsMPa,
+    );
+    if (detected !== null) {
+      upperYieldMpa = detected.upperYieldMpa;
+      upperYieldStrain = processedStrain[detected.upperIndex];
+      lowerYieldMpa = detected.lowerYieldMpa;
+      // Referência principal documentada: limite de escoamento inferior R_eL (ISO 6892-1)
+      yieldStrengthMPa = detected.lowerYieldMpa;
+      yieldStrain = detected.lowerYieldStrain;
+      ludersEndStrain = detected.ludersEndStrain;
+      gripSlipStopIdx = Math.max(0, Math.min(utsIdx, detected.upperIndex - 1));
+    } else {
+      warnings.push({
+        level: 'warning',
+        code: 'YIELD_LUDERS_NOT_FOUND',
+        message:
+          'Não foi identificado patamar descontínuo de Lüders (picos R_eH e R_eL) após o trecho elástico.',
+      });
+    }
+  }
+
+  // Artefato 3: Escorregamento de garra (grip slip) na subida elástica
+  const gripSlip = detectGripSlip(
+    processedStrain,
+    processedStress,
+    gripSlipStopIdx,
+    utsIdx,
+    utsMPa,
+    elasticFit.rmse,
+  );
+  if (gripSlip !== null) {
     warnings.push({
       level: 'warning',
-      code: 'YIELD_OFFSET_NOT_FOUND',
-      message: `A curva não interceptou a reta auxiliar de escoamento (offset = ${(params.yieldOffset * 100).toFixed(2)}%); comportamento compatível com fratura frágil ou ensaio interrompido.`,
+      code: 'GRIP_SLIP_DETECTED',
+      message: `Possível escorregamento de garra detectado durante a subida elástica em torno de ε ≈ ${gripSlip.strain.toFixed(5)} mm/mm (${(gripSlip.strain * 100).toFixed(2)}%), com queda abrupta de ${gripSlip.dropPercent.toFixed(1)}%.`,
     });
   }
 
   const startX = -offsetIntercept / offsetSlope;
-  const maxStrain = processedStrain[lastIdx];
+  const maxStrainInCurve = processedStrain[lastIdx];
   const fallbackEndX = Math.max(
     startX,
-    Math.min(maxStrain, (utsMPa - offsetIntercept) / offsetSlope),
+    Math.min(maxStrainInCurve, (utsMPa - offsetIntercept) / offsetSlope),
   );
-  const endX = intersection !== null ? intersection.x : fallbackEndX;
+  const endX = offsetIntersectionX !== null ? offsetIntersectionX : fallbackEndX;
 
   const toughnessMJm3 = computeToughnessFromZeroStrain(
     processedStrain,
     processedStress,
   );
 
-  // 3. Módulo de Resiliência (U_r = sigma_y^2 / (2E))
+  // Módulo de Resiliência (U_r = sigma_y^2 / (2E))
   const resilienceMJm3 =
     yieldStrengthMPa !== null && youngsModulusMPa > 0
       ? (yieldStrengthMPa * yieldStrengthMPa) / (2 * youngsModulusMPa)
       : null;
 
-  // 4. Curva Tensão–Deformação Verdadeira até o início da estricção (UTS)
+  // Tensões de referência para elastômeros (ASTM D412)
+  const maxPositiveStrain = Math.max(...processedStrain);
+  const modulus100Mpa =
+    maxPositiveStrain >= 1.0
+      ? interpolateYAtX(processedStrain, processedStress, 1.0)
+      : null;
+  const modulus200Mpa =
+    maxPositiveStrain >= 2.0
+      ? interpolateYAtX(processedStrain, processedStress, 2.0)
+      : null;
+  const modulus300Mpa =
+    maxPositiveStrain >= 3.0
+      ? interpolateYAtX(processedStrain, processedStress, 3.0)
+      : null;
+
+  // Curva Tensão–Deformação Verdadeira até o início da estricção (UTS)
   const trueStrain: number[] = [];
   const trueStress: number[] = [];
   for (let i = 0; i <= utsIdx; i += 1) {
@@ -452,9 +1210,23 @@ export function computeTensile(
     });
   }
 
-  // 5. Ajuste de Encruamento de Hollomon (sigma_v = K * eps_v^n, ASTM E646)
+  // Ajuste de Encruamento de Hollomon com trava física (sigma_v = K * eps_v^n, ASTM E646)
   let hollomonFit: HollomonFitResult | null = null;
+  let hollomonStatus: HollomonStatus = {
+    applicable: false,
+    reason: 'Ajuste de Hollomon não avaliado.',
+  };
   let hollomonBounds: [number, number] | null = null;
+
+  const markHollomonNotApplicable = (reason: string): void => {
+    hollomonFit = null;
+    hollomonStatus = { applicable: false, reason };
+    warnings.push({
+      level: 'info',
+      code: 'HOLLOMON_NOT_APPLICABLE',
+      message: reason,
+    });
+  };
 
   if (params.hollomonRange !== null) {
     const [r0, r1] = params.hollomonRange;
@@ -471,8 +1243,17 @@ export function computeTensile(
       message:
         'O modelo de encruamento de Hollomon requer uma região plástica uniforme definida após o escoamento; ajuste indisponível para comportamento frágil.',
     });
+    markHollomonNotApplicable(
+      'Ausência de escoamento plástico definido (comportamento frágil ou ensaio interrompido).',
+    );
   } else {
-    const yieldTrueStrain = Math.log(1 + yieldStrain);
+    const startEngStrain =
+      yieldMode === 'luders' &&
+      ludersEndStrain !== null &&
+      ludersEndStrain < uniformStrain
+        ? ludersEndStrain
+        : yieldStrain;
+    const yieldTrueStrain = Math.log(1 + Math.max(0, startEngStrain));
     hollomonBounds = [yieldTrueStrain, trueUniformStrain];
   }
 
@@ -495,12 +1276,14 @@ export function computeTensile(
       }
     }
 
-    if (validEpsV.length < 3) {
-      warnings.push({
-        level: 'warning',
-        code: 'HOLLOMON_INSUFFICIENT_POINTS',
-        message: `Pontos insuficientes na região plástica uniforme para o ajuste de Hollomon (encontrados: ${validEpsV.length}, mínimo: 3).`,
-      });
+    const domainMin = validEpsV.length > 0 ? Math.min(...validEpsV) : 0;
+    const domainMax = validEpsV.length > 0 ? Math.max(...validEpsV) : 0;
+    const plasticSpan = domainMax - domainMin;
+
+    if (validEpsV.length < 8 || plasticSpan < 0.01) {
+      markHollomonNotApplicable(
+        `Região plástica uniforme insuficiente para ajuste de Hollomon (${validEpsV.length} pontos, Δε_v = ${plasticSpan.toFixed(4)} mm/mm; mínimo exigido: 8 pontos e Δε_v ≥ 0,01).`,
+      );
     } else {
       const lnX = validEpsV.map(Math.log);
       const lnY = validSigmaV.map(Math.log);
@@ -510,40 +1293,47 @@ export function computeTensile(
         const nStandardError = logFit.slopeStandardError;
         const lnK = logFit.intercept;
         const kMPa = Math.exp(lnK);
-        const domainMin = Math.min(...validEpsV);
-        const domainMax = Math.max(...validEpsV);
-        const trueStrainRange: [number, number] = [domainMin, domainMax];
 
-        const sampleCount = 60;
-        const predX: number[] = [];
-        const predY: number[] = [];
-        for (let k = 0; k < sampleCount; k += 1) {
-          const ev =
-            domainMin +
-            ((domainMax - domainMin) * k) / (sampleCount - 1);
-          predX.push(ev);
-          predY.push(kMPa * Math.pow(ev, n));
+        if (logFit.r2 < 0.9) {
+          markHollomonNotApplicable(
+            `Modelo de Hollomon não aplicável: baixa aderência em log–log (R² = ${logFit.r2.toFixed(3)} < 0,90).`,
+          );
+        } else if (!(n > 0 && n < 1) || !Number.isFinite(kMPa)) {
+          markHollomonNotApplicable(
+            `Modelo de Hollomon não aplicável: expoente fisicamente inválido (n = ${n.toFixed(3)}, esperado 0 < n < 1).`,
+          );
+        } else {
+          const trueStrainRange: [number, number] = [domainMin, domainMax];
+          const sampleCount = 60;
+          const predX: number[] = [];
+          const predY: number[] = [];
+          for (let k = 0; k < sampleCount; k += 1) {
+            const ev =
+              domainMin +
+              ((domainMax - domainMin) * k) / (sampleCount - 1);
+            predX.push(ev);
+            predY.push(kMPa * Math.pow(ev, n));
+          }
+
+          hollomonFit = {
+            applicable: true,
+            kMPa,
+            n,
+            nStandardError,
+            lnK,
+            r2: logFit.r2,
+            rmseLog: logFit.rmse,
+            pointCount: logFit.pointCount,
+            trueStrainRange,
+            logFit,
+            predictedTrueCurve: { x: predX, y: predY },
+          };
+          hollomonStatus = { applicable: true, reason: null };
         }
-
-        hollomonFit = {
-          kMPa,
-          n,
-          nStandardError,
-          lnK,
-          r2: logFit.r2,
-          rmseLog: logFit.rmse,
-          pointCount: logFit.pointCount,
-          trueStrainRange,
-          logFit,
-          predictedTrueCurve: { x: predX, y: predY },
-        };
       } catch {
-        warnings.push({
-          level: 'warning',
-          code: 'HOLLOMON_INSUFFICIENT_POINTS',
-          message:
-            'Variância insuficiente em deformação verdadeira no intervalo selecionado para o ajuste de Hollomon.',
-        });
+        markHollomonNotApplicable(
+          'Variância insuficiente em deformação verdadeira no intervalo selecionado para o ajuste de Hollomon.',
+        );
       }
     }
   }
@@ -552,22 +1342,31 @@ export function computeTensile(
     rawSeries,
     processedSeries,
     elasticFit,
+    modulusMode,
+    yieldMode,
     youngsModulusMPa,
     youngsModulusGPa,
     youngsModulusStdErrorGPa,
     toeShiftStrain,
     yieldStrengthMPa,
     yieldStrain,
+    upperYieldMpa,
+    upperYieldStrain,
+    lowerYieldMpa,
     offsetLine: {
       slope: offsetSlope,
       intercept: offsetIntercept,
       startX,
       endX,
     },
+    modulusLine,
     utsMPa,
     uniformStrain,
     fractureStressMPa,
     fractureStrain,
+    modulus100Mpa,
+    modulus200Mpa,
+    modulus300Mpa,
     toughnessMJm3,
     trimmedPostFracturePoints,
     resilienceMJm3,
@@ -575,6 +1374,7 @@ export function computeTensile(
     trueUtsMPa,
     trueUniformStrain,
     hollomonFit,
+    hollomonStatus,
     warnings,
   };
 }

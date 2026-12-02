@@ -170,7 +170,15 @@ export function buildResultsSummaryCsv(
       formatCsvNumber(result.youngsModulusGPa, 4, locale),
       formatCsvNumber(result.youngsModulusStdErrorGPa, 4, locale),
       'GPa',
-      fitNote,
+      result.modulusMode === 'chord'
+        ? isPt
+          ? 'Módulo cordal (ISO 527-1)'
+          : 'Chord modulus (ISO 527-1)'
+        : result.modulusMode === 'secant'
+          ? isPt
+            ? 'Módulo secante (ASTM D638)'
+            : 'Secant modulus (ASTM D638)'
+          : fitNote,
     ],
     [
       isPt ? 'Coeficiente de Determinação' : 'Coefficient of Determination',
@@ -202,7 +210,7 @@ export function buildResultsSummaryCsv(
     ],
     [
       isPt ? 'Tensão de Escoamento Convencional' : 'Offset Yield Strength',
-      'σ_y',
+      result.yieldMode === 'luders' ? 'R_eL' : 'σ_y',
       result.yieldStrengthMPa !== null
         ? formatCsvNumber(result.yieldStrengthMPa, 4, locale)
         : isPt
@@ -210,8 +218,34 @@ export function buildResultsSummaryCsv(
           : 'Not reached (brittle)',
       '',
       result.yieldStrengthMPa !== null ? 'MPa' : '-',
-      isPt ? 'Método offset' : 'Offset method',
+      result.yieldMode === 'zero_slope'
+        ? isPt
+          ? 'Tangente nula (dσ/dε = 0)'
+          : 'Zero slope (dσ/dε = 0)'
+        : result.yieldMode === 'luders'
+          ? isPt
+            ? 'Limite inferior de Lüders (ISO 6892-1)'
+            : 'Lower yield strength (Lüders, ISO 6892-1)'
+          : isPt
+            ? 'Método offset'
+            : 'Offset method',
     ],
+    ...(result.yieldMode === 'luders'
+      ? [
+          [
+            isPt
+              ? 'Limite de Escoamento Superior (Lüders)'
+              : 'Upper Yield Strength (Lüders)',
+            'R_eH',
+            result.upperYieldMpa !== null
+              ? formatCsvNumber(result.upperYieldMpa, 4, locale)
+              : 'N/A',
+            '',
+            result.upperYieldMpa !== null ? 'MPa' : '-',
+            isPt ? 'Pico superior (ISO 6892-1)' : 'Upper peak (ISO 6892-1)',
+          ],
+        ]
+      : []),
     [
       isPt ? 'Deformação no Escoamento' : 'Yield Strain',
       'ε_y',
@@ -302,9 +336,10 @@ export function buildResultsSummaryCsv(
       result.hollomonFit !== null ? 'MPa' : '-',
       result.hollomonFit !== null
         ? `ASTM E646 [${formatCsvNumber(result.hollomonFit.trueStrainRange[0], 5, locale)}; ${formatCsvNumber(result.hollomonFit.trueStrainRange[1], 5, locale)}] (n_pts=${result.hollomonFit.pointCount})`
-        : isPt
-          ? 'Região plástica uniforme indisponível'
-          : 'Uniform plastic region unavailable',
+        : (result.hollomonStatus.reason ??
+          (isPt
+            ? 'Região plástica uniforme indisponível'
+            : 'Uniform plastic region unavailable')),
     ],
     [
       isPt ? 'Expoente de Encruamento (Hollomon)' : 'Strain-Hardening Exponent (Hollomon)',
@@ -330,6 +365,48 @@ export function buildResultsSummaryCsv(
         ? `RMSE_log = ${formatCsvNumber(result.hollomonFit.rmseLog, 6, locale)}`
         : '-',
     ],
+    ...(result.modulus100Mpa !== null
+      ? [
+          [
+            isPt
+              ? 'Tensão Nominal a 100% (ASTM D412)'
+              : 'Nominal Stress at 100% (ASTM D412)',
+            'M_100',
+            formatCsvNumber(result.modulus100Mpa, 4, locale),
+            '',
+            'MPa',
+            'ASTM D412',
+          ],
+        ]
+      : []),
+    ...(result.modulus200Mpa !== null
+      ? [
+          [
+            isPt
+              ? 'Tensão Nominal a 200% (ASTM D412)'
+              : 'Nominal Stress at 200% (ASTM D412)',
+            'M_200',
+            formatCsvNumber(result.modulus200Mpa, 4, locale),
+            '',
+            'MPa',
+            'ASTM D412',
+          ],
+        ]
+      : []),
+    ...(result.modulus300Mpa !== null
+      ? [
+          [
+            isPt
+              ? 'Tensão Nominal a 300% (ASTM D412)'
+              : 'Nominal Stress at 300% (ASTM D412)',
+            'M_300',
+            formatCsvNumber(result.modulus300Mpa, 4, locale),
+            '',
+            'MPa',
+            'ASTM D412',
+          ],
+        ]
+      : []),
   ];
 
   const csvLines = [
@@ -349,9 +426,15 @@ function buildSpecimenJsonFields(
     parameters: {
       smoothing: params.smoothing,
       toeCorrection: params.toeCorrection,
+      modulusMode: params.modulusMode ?? 'linear',
+      chordRange: params.chordRange ?? [0.0005, 0.0025],
+      secantStrain: params.secantStrain ?? 0.01,
       elasticRangeConfigured: params.elasticRange,
       elasticRangeUsed: result.elasticFit.range,
+      yieldMode: params.yieldMode ?? 'offset',
       yieldOffset: params.yieldOffset,
+      machineStiffnessKnPerMm: params.machineStiffnessKnPerMm ?? null,
+      zeroInitialLoad: params.zeroInitialLoad ?? false,
       trimPostFracture: params.trimPostFracture,
       postFractureDropPercent: params.postFractureDropPercent,
       hollomonRangeConfigured: params.hollomonRange,
@@ -365,21 +448,29 @@ function buildSpecimenJsonFields(
       pointCount: result.elasticFit.pointCount,
     },
     results: {
+      modulusMode: result.modulusMode,
+      yieldMode: result.yieldMode,
       youngsModulusMPa: result.youngsModulusMPa,
       youngsModulusGPa: result.youngsModulusGPa,
       youngsModulusStdErrorGPa: result.youngsModulusStdErrorGPa,
       toeShiftStrain: result.toeShiftStrain,
       yieldStrengthMPa: result.yieldStrengthMPa,
       yieldStrain: result.yieldStrain,
+      upperYieldMpa: result.upperYieldMpa,
+      lowerYieldMpa: result.lowerYieldMpa,
       utsMPa: result.utsMPa,
       uniformStrain: result.uniformStrain,
       fractureStressMPa: result.fractureStressMPa,
       fractureStrain: result.fractureStrain,
+      modulus100Mpa: result.modulus100Mpa,
+      modulus200Mpa: result.modulus200Mpa,
+      modulus300Mpa: result.modulus300Mpa,
       toughnessMJm3: result.toughnessMJm3,
       trimmedPostFracturePoints: result.trimmedPostFracturePoints,
       resilienceMJm3: result.resilienceMJm3,
       trueUtsMPa: result.trueUtsMPa,
       trueUniformStrain: result.trueUniformStrain,
+      hollomonStatus: result.hollomonStatus,
       hollomonFit: result.hollomonFit
         ? {
             kMPa: result.hollomonFit.kMPa,
