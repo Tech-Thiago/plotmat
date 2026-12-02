@@ -181,14 +181,21 @@ function medianOf(values: readonly number[]): number {
   return (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-function computeHalfAsymmetry(
+interface HalfSlopeStats {
+  e1: number;
+  e2: number;
+  asym: number;
+  driftPercent: number;
+}
+
+function computeHalfSlopeStats(
   xs: readonly number[],
   ys: readonly number[],
   fullSlope: number,
-): number {
+): HalfSlopeStats {
   const n = xs.length;
   if (n < 4) {
-    return 0;
+    return { e1: fullSlope, e2: fullSlope, asym: 0, driftPercent: 0 };
   }
   const mid = Math.floor(n / 2);
   const halfSlope = (start: number, end: number): number => {
@@ -205,9 +212,12 @@ function computeHalfAsymmetry(
     return dx !== 0 ? (ys[end - 1] - ys[start]) / dx : fullSlope;
   };
 
-  const s1 = halfSlope(0, mid);
-  const s2 = halfSlope(mid, n);
-  return Math.abs(s2 - s1) / Math.max(Math.abs(fullSlope), 1e-12);
+  const e1 = halfSlope(0, mid);
+  const e2 = halfSlope(mid, n);
+  const asym =
+    Math.abs(e2 - e1) / Math.max(Math.abs(e1), Math.abs(e2), 1e-12);
+  const driftPercent = e1 !== 0 ? ((e2 - e1) / e1) * 100 : 0;
+  return { e1, e2, asym, driftPercent };
 }
 
 /**
@@ -305,7 +315,7 @@ function estimateElasticRange(
           range: fit.range,
           slope: fit.slope,
           r2: fit.r2,
-          asym: computeHalfAsymmetry(subX, subY, fit.slope),
+          asym: computeHalfSlopeStats(subX, subY, fit.slope).asym,
           smoothSlope: fit.slope,
           neighborSpread: 0,
         });
@@ -383,7 +393,7 @@ function estimateElasticRange(
       const { xs, ys } = buildIndexSpanVectors(a, b);
       try {
         const merged = linearRegression(xs, ys);
-        const mergedAsym = computeHalfAsymmetry(xs, ys, merged.slope);
+        const mergedAsym = computeHalfSlopeStats(xs, ys, merged.slope).asym;
         return (
           merged.r2 >= minR2Expand &&
           mergedAsym <= 0.005 &&
@@ -438,7 +448,11 @@ function estimateElasticRange(
     const c = candidates[idx];
     const slopeTerm = Math.min(1.05, c.smoothSlope / maxSmoothSlope);
     const linearityTerm = 1 / (0.002 + Math.max(0, 1 - c.r2));
-    const penalty = (1 + 2.5 * c.asym) * (1 + 2.0 * c.neighborSpread);
+    const curvaturePenalty =
+      probeLen >= 8
+        ? 1 + 4.0 * c.asym + 18.0 * c.asym * c.asym
+        : 1 + 2.5 * c.asym;
+    const penalty = curvaturePenalty * (1 + 2.0 * c.neighborSpread);
     const score = (slopeTerm * linearityTerm) / penalty;
     if (score > bestScore) {
       bestScore = score;
@@ -469,7 +483,7 @@ function estimateElasticRange(
       }
       const { xs, ys } = buildIndexSpanVectors(a, b);
       const merged = linearRegression(xs, ys);
-      const mergedAsym = computeHalfAsymmetry(xs, ys, merged.slope);
+      const mergedAsym = computeHalfSlopeStats(xs, ys, merged.slope).asym;
       return (
         merged.r2 >= Math.max(0.96, best.r2 - 0.015) &&
         mergedAsym <= 0.12 &&
@@ -501,6 +515,54 @@ function estimateElasticRange(
     )
   ) {
     leftPt -= 1;
+  }
+
+  // Aparar pontos residuais nas bordas (ex.: cauda da toe region) caso reduzam deriva de curvatura
+  const expandedLen = rightPt - leftPt + 1;
+  const maxTrim = Math.floor(expandedLen * 0.2);
+  let trimmed = 0;
+  while (trimmed < maxTrim && rightPt - leftPt + 1 > 10) {
+    try {
+      const curSpan = buildIndexSpanVectors(leftPt, rightPt);
+      const curFit = linearRegression(curSpan.xs, curSpan.ys);
+      const curStats = computeHalfSlopeStats(
+        curSpan.xs,
+        curSpan.ys,
+        curFit.slope,
+      );
+      if (curStats.asym <= 0.03) {
+        break;
+      }
+      const evalTrim = (nL: number, nR: number) => {
+        try {
+          const s = buildIndexSpanVectors(nL, nR);
+          const f = linearRegression(s.xs, s.ys);
+          const st = computeHalfSlopeStats(s.xs, s.ys, f.slope);
+          return { nL, nR, asym: st.asym, r2: f.r2 };
+        } catch {
+          return null;
+        }
+      };
+      const leftOpt = evalTrim(leftPt + 1, rightPt);
+      const rightOpt = evalTrim(leftPt, rightPt - 1);
+      const opts = [leftOpt, rightOpt].filter(
+        (
+          opt,
+        ): opt is { nL: number; nR: number; asym: number; r2: number } =>
+          opt !== null &&
+          opt.asym < curStats.asym - 0.004 &&
+          opt.r2 >= curFit.r2 - 0.002,
+      );
+      if (opts.length === 0) {
+        break;
+      }
+      opts.sort((a, b) => a.asym - b.asym);
+      leftPt = opts[0].nL;
+      rightPt = opts[0].nR;
+      trimmed += 1;
+    } catch {
+      break;
+    }
   }
 
   return [strain[leftPt], strain[rightPt]];
@@ -716,6 +778,7 @@ function detectLudersYield(
   lowerYieldStrain: number;
   upperIndex: number;
   ludersEndStrain: number;
+  recoveredAboveUpper: boolean;
 } | null {
   const n = stress.length;
   if (n < 5) {
@@ -744,10 +807,12 @@ function detectLudersYield(
     let minIdx = i + 1;
     let plateauEndIdx = i + 1;
     let belowCount = 0;
+    let recoveredAboveUpper = false;
 
     for (let j = i + 1; j <= utsIdx; j += 1) {
       if (stress[j] >= candidateUpper) {
         plateauEndIdx = j;
+        recoveredAboveUpper = true;
         break;
       }
       belowCount += 1;
@@ -766,6 +831,7 @@ function detectLudersYield(
         lowerYieldStrain: strain[minIdx],
         upperIndex: i,
         ludersEndStrain: strain[plateauEndIdx],
+        recoveredAboveUpper,
       };
     }
   }
@@ -925,6 +991,31 @@ export function computeTensile(
     }
   }
 
+  // Diagnóstico de curvatura / estabilidade de inclinação na janela elástica final
+  const winX: number[] = [];
+  const winY: number[] = [];
+  for (let i = 0; i < processedStrain.length; i += 1) {
+    const x = processedStrain[i];
+    if (x >= elasticFit.range[0] && x <= elasticFit.range[1]) {
+      winX.push(x);
+      winY.push(processedStress[i]);
+    }
+  }
+  if (winX.length >= 8) {
+    const { e1, e2, driftPercent } = computeHalfSlopeStats(
+      winX,
+      winY,
+      elasticFit.slope,
+    );
+    if (Math.abs(driftPercent) > 6) {
+      warnings.push({
+        level: 'warning',
+        code: 'ELASTIC_WINDOW_CURVATURE',
+        message: `Variação de inclinação de ${driftPercent >= 0 ? '+' : ''}${driftPercent.toFixed(1).replace('.', ',')}% entre as metades da janela elástica (E₁ = ${(e1 / 1000).toFixed(2)} GPa, E₂ = ${(e2 / 1000).toFixed(2)} GPa). Revise o intervalo elástico ou considere utilizar módulo cordal/secante.`,
+      });
+    }
+  }
+
   const utsIdx = findPeakStressIndex(processedStress);
   const utsMPa = processedStress[utsIdx];
 
@@ -1074,6 +1165,27 @@ export function computeTensile(
         code: 'YIELD_OFFSET_NOT_FOUND',
         message: `A curva não interceptou a reta auxiliar de escoamento (offset = ${(params.yieldOffset * 100).toFixed(2)}%); comportamento compatível com fratura frágil ou ensaio interrompido.`,
       });
+    }
+
+    const proactiveLuders = detectLudersYield(
+      processedStrain,
+      processedStress,
+      elasticFit.range[1],
+      utsIdx,
+      utsMPa,
+    );
+    if (proactiveLuders !== null) {
+      gripSlipStopIdx = Math.min(
+        gripSlipStopIdx,
+        Math.max(0, proactiveLuders.upperIndex - 1),
+      );
+      if (proactiveLuders.recoveredAboveUpper) {
+        warnings.push({
+          level: 'info',
+          code: 'LUDERS_PLATEAU_SUSPECTED',
+          message: `Detectado possível patamar de escoamento descontínuo (Lüders: R_eH ≈ ${proactiveLuders.upperYieldMpa.toFixed(1)} MPa, R_eL ≈ ${proactiveLuders.lowerYieldMpa.toFixed(1)} MPa). Recomenda-se alterar o critério de escoamento para "Superior / Inferior (Lüders)" para evitar distorção no ajuste de Hollomon.`,
+        });
+      }
     }
   } else if (yieldMode === 'zero_slope') {
     const detected = detectZeroSlopeYield(

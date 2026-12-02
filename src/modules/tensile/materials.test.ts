@@ -454,4 +454,228 @@ describe('modules/tensile — cobertura multimateriais e defeitos de máquina', 
       ).toBe(false);
     },
   );
+
+  it('7. Aço com Lüders no modo padrão (offset): não dispara GRIP_SLIP_DETECTED e sugere modo Lüders', () => {
+    const E = 205_000;
+    const reH = 310;
+    const reL = 275;
+    const epsReH = reH / E;
+    const strains: number[] = [];
+    const stresses: number[] = [];
+
+    for (let i = 0; i <= 15; i += 1) {
+      const eps = (i / 15) * epsReH;
+      strains.push(eps);
+      stresses.push(E * eps);
+    }
+    const ludersPoints = [
+      [0.002, 290],
+      [0.004, reL],
+      [0.008, 277],
+      [0.014, 276],
+      [0.02, 278],
+      [0.025, reL],
+    ] as const;
+    for (const [eps, sig] of ludersPoints) {
+      strains.push(eps);
+      stresses.push(sig);
+    }
+    for (let i = 1; i <= 25; i += 1) {
+      const eps = 0.025 + (i / 25) * (0.18 - 0.025);
+      const ev = Math.log(1 + eps);
+      const sv = 920 * Math.pow(ev, 0.32);
+      strains.push(eps);
+      stresses.push(sv / (1 + eps));
+    }
+
+    const result = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+        sampleName: 'Aço Lüders em modo offset',
+      },
+      defaultTensileParams,
+    );
+
+    expect(
+      result.warnings.some((w) => w.code === 'GRIP_SLIP_DETECTED'),
+    ).toBe(false);
+    expect(
+      result.warnings.some(
+        (w) => w.level === 'info' && w.code === 'LUDERS_PLATEAU_SUSPECTED',
+      ),
+    ).toBe(true);
+  });
+
+  const desafio2Path = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../../tests/fixtures/tracao_desafio2.csv',
+  );
+  let hasDesafio2Fixture = false;
+  try {
+    readFileSync(desafio2Path);
+    hasDesafio2Fixture = true;
+  } catch {
+    hasDesafio2Fixture = false;
+  }
+
+  it('8a. Curvatura na janela elástica: dispara ELASTIC_WINDOW_CURVATURE em curva não linear e não dispara em patamar linear', () => {
+    // Curva com inclinação continuamente decrescente (sem patamar reto)
+    const curvedStrains = Array.from({ length: 160 }, (_, i) => i * 0.00025);
+    const curvedStresses = curvedStrains.map(
+      (eps) => 60 * (1 - Math.exp(-80 * eps)),
+    );
+    const curvedResult = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: curvedStrains,
+        rawY: curvedStresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+        sampleName: 'Curva Contínua Curva',
+      },
+      defaultTensileParams,
+    );
+    expect(
+      curvedResult.warnings.some(
+        (w) => w.level === 'warning' && w.code === 'ELASTIC_WINDOW_CURVATURE',
+      ),
+    ).toBe(true);
+
+    // Patamar elástico linear limpo (>= 8 pontos no trecho elástico)
+    const linearStrains: number[] = [];
+    const linearStresses: number[] = [];
+    for (let i = 0; i <= 20; i += 1) {
+      const eps = i * 0.0002;
+      linearStrains.push(eps);
+      linearStresses.push(100_000 * eps);
+    }
+    for (let i = 1; i <= 15; i += 1) {
+      const eps = 0.004 + i * 0.002;
+      linearStrains.push(eps);
+      linearStresses.push(400 + 2_000 * (eps - 0.004));
+    }
+    const linearResult = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: linearStrains,
+        rawY: linearStresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+        sampleName: 'Patamar Linear Limpo',
+      },
+      defaultTensileParams,
+    );
+    expect(
+      linearResult.warnings.some((w) => w.code === 'ELASTIC_WINDOW_CURVATURE'),
+    ).toBe(false);
+  });
+
+  it.skipIf(!hasDesafio2Fixture)(
+    '8b. Regressão tracao_desafio2.csv: detecta curvatura significativa na janela elástica',
+    () => {
+      const table = parseTabularData(readFileSync(desafio2Path), {
+        fileName: 'tracao_desafio2.csv',
+      });
+      const result = computeTensile(
+        {
+          inputMode: 'force-displacement',
+          rawX: table.columns[0].values,
+          rawY: table.columns[1].values,
+          xUnit: 'mm',
+          yUnit: 'N',
+          specimen: {
+            gaugeLength: 50,
+            gaugeLengthUnit: 'mm',
+            geometry: { type: 'direct', area: 37.5, unit: 'mm2' },
+          },
+          sampleName: 'tracao_desafio2',
+        },
+        defaultTensileParams,
+      );
+
+      expect(
+        result.warnings.some(
+          (w) => w.level === 'warning' && w.code === 'ELASTIC_WINDOW_CURVATURE',
+        ),
+      ).toBe(true);
+    },
+  );
+
+  const desafioLudersPath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../../tests/fixtures/tracao_desafio_aco_luders.csv',
+  );
+  let hasDesafioLudersFixture = false;
+  try {
+    readFileSync(desafioLudersPath);
+    hasDesafioLudersFixture = true;
+  } catch {
+    hasDesafioLudersFixture = false;
+  }
+
+  it.skipIf(!hasDesafioLudersFixture)(
+    '9. Regressão tracao_desafio_aco_luders.csv: recupera E, R_eH, R_eL, Hollomon (K, n) e avisos adequados',
+    () => {
+      const table = parseTabularData(readFileSync(desafioLudersPath), {
+        fileName: 'tracao_desafio_aco_luders.csv',
+      });
+      const input = {
+        inputMode: 'force-displacement' as const,
+        rawX: table.columns[0].values,
+        rawY: table.columns[1].values,
+        xUnit: 'mm' as const,
+        yUnit: 'kN' as const,
+        specimen: {
+          gaugeLength: 50,
+          gaugeLengthUnit: 'mm' as const,
+          geometry: { type: 'direct' as const, area: 37.5, unit: 'mm2' as const },
+        },
+        sampleName: 'tracao_desafio_aco_luders',
+      };
+
+      const ludersResult = computeTensile(input, {
+        ...defaultTensileParams,
+        yieldMode: 'luders',
+        toeCorrection: true,
+        trimPostFracture: true,
+      });
+
+      expect(
+        Math.abs(ludersResult.youngsModulusGPa - 200) / 200,
+      ).toBeLessThan(0.01);
+      expect(ludersResult.upperYieldMpa).not.toBeNull();
+      expect(Math.abs(ludersResult.upperYieldMpa! - 316)).toBeLessThan(2);
+      expect(ludersResult.lowerYieldMpa).not.toBeNull();
+      expect(Math.abs(ludersResult.lowerYieldMpa! - 276)).toBeLessThan(2);
+      expect(ludersResult.hollomonFit).not.toBeNull();
+      expect(
+        Math.abs(ludersResult.hollomonFit!.kMPa - 700) / 700,
+      ).toBeLessThan(0.02);
+      expect(
+        Math.abs(ludersResult.hollomonFit!.n - 0.22) / 0.22,
+      ).toBeLessThan(0.02);
+      expect(
+        ludersResult.warnings.some((w) => w.code === 'GRIP_SLIP_DETECTED'),
+      ).toBe(false);
+      expect(
+        ludersResult.warnings.some(
+          (w) => w.code === 'ELASTIC_WINDOW_CURVATURE',
+        ),
+      ).toBe(false);
+
+      const offsetResult = computeTensile(input, defaultTensileParams);
+      expect(
+        offsetResult.warnings.some((w) => w.code === 'GRIP_SLIP_DETECTED'),
+      ).toBe(false);
+      expect(
+        offsetResult.warnings.some(
+          (w) => w.level === 'info' && w.code === 'LUDERS_PLATEAU_SUSPECTED',
+        ),
+      ).toBe(true);
+    },
+  );
 });
