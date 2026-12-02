@@ -43,6 +43,13 @@ export const UVVIS_METHODOLOGY: MethodologyDoc = {
       description:
         'Incerteza padrão combinada de E_g = −b/m considerando a covariância entre inclinação m e intercepto b da regressão linear OLS.',
     },
+    {
+      name: 'Estimativa Robusta de Ruído (MAD das Segundas Diferenças)',
+      expressionText: 'sigma_hat = median(|Delta^2 y - median(Delta^2 y)|) / (0.6745 * sqrt(6))',
+      latex: '\\hat{\\sigma} = \\frac{\\operatorname{mediana}\\!\\left(\\left|\\Delta^2 y - \\operatorname{mediana}(\\Delta^2 y)\\right|\\right)}{0{,}6745\\,\\sqrt{6}}, \\qquad \\Delta^2 y_i = y_{i+1} - 2y_i + y_{i-1}',
+      description:
+        'Estimador robusto de ruído de alta frequência utilizado no limiar automático de proeminência de picos.',
+    },
   ],
   units: {
     lambda: 'nm',
@@ -61,6 +68,7 @@ export const UVVIS_METHODOLOGY: MethodologyDoc = {
     'Para refletância difusa, assume-se coeficiente de espalhamento aproximadamente constante na região da borda de absorção (hipótese de Kubelka-Munk).',
     'Séries exportadas em ordem decrescente de λ (ex.: 800 → 200 nm) são ordenadas em ordem crescente de λ e deduplicadas por média antes dos cálculos.',
     'Estatística descritiva de lotes calculada com desvio-padrão amostral (n − 1) e coeficiente de variação CV%.',
+    'Detecção automática de picos utiliza limiar mínimo de proeminência igual a max(3,2·σ̂, 1,5% da amplitude do sinal, 10⁻⁴), onde σ̂ é estimado pela MAD das segundas diferenças; os candidatos reais são localizados sobre versão levemente suavizada (Savitzky-Golay 7 pts) com posição e intensidade refinadas no sinal principal.',
   ],
   limitations: [
     'O método de Tauc aplica-se exclusivamente à região linear da borda de absorção fundamental; incluir a cauda exponencial de Urbach (baixas energias) ou o platô de saturação do detector (altas energias) distorce E_g.',

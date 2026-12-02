@@ -287,4 +287,94 @@ describe('modules/uvvis — testes de regressão ponta a ponta com fixtures de e
     expect(peakOverlapWarning).toBeDefined();
     expect(peakOverlapWarning?.severity).toBe('warning');
   });
+
+  it('5. espectro desafio 2 (uvvis_tauc_desafio2.txt): detecta os 2 picos sutis sem ruído, avisa sobreposição e recupera Eg = 3,114 eV', () => {
+    const { table } = loadParsedFixture('uvvis_tauc_desafio2.txt');
+    expect(table.rowCount).toBe(241);
+
+    const xVals = table.columns[0].values;
+    const yVals = table.columns[1].values;
+
+    const autoMinShift = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      baselineMode: 'min_shift',
+      taucFitRangeEv: null,
+    });
+    expect(autoMinShift.peaks.length).toBeGreaterThanOrEqual(2);
+    expect(autoMinShift.peaks.length).toBeLessThanOrEqual(6);
+    expect(
+      autoMinShift.peaks.some((p) => Math.abs(p.wavelengthNm - 390.5) <= 2.5),
+    ).toBe(true);
+    expect(
+      autoMinShift.peaks.some((p) => Math.abs(p.wavelengthNm - 340) <= 2.5),
+    ).toBe(true);
+
+    const forcedPeakA = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      taucFitRangeEv: [3.14, 3.19],
+    });
+    expect(
+      forcedPeakA.warnings.some(
+        (w) => w.code === 'UVVIS_TAUC_PEAK_INSIDE_FIT_WINDOW',
+      ),
+    ).toBe(true);
+
+    const cleanWindow = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      baselineMode: 'min_shift',
+      taucFitRangeEv: [3.22, 3.37],
+    });
+    expect(cleanWindow.tauc).not.toBeNull();
+    expect(Math.abs(cleanWindow.tauc!.bandGapEv - 3.114)).toBeLessThanOrEqual(
+      0.03,
+    );
+  });
+
+  it('6. espectro desafio 3 (uvvis_tauc_desafio3.txt): detecta picos ~392 e ~340 nm, não pula Pico B no auto-range e dispara avisos em [3.14, 3.19]', () => {
+    const { table } = loadParsedFixture('uvvis_tauc_desafio3.txt');
+    expect(table.rowCount).toBe(241);
+
+    const xVals = table.columns[0].values;
+    const yVals = table.columns[1].values;
+
+    const autoDefault = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      taucFitRangeEv: null,
+    });
+    expect(
+      autoDefault.peaks.some((p) => Math.abs(p.wavelengthNm - 392) <= 2),
+    ).toBe(true);
+    expect(
+      autoDefault.peaks.some((p) => Math.abs(p.wavelengthNm - 340) <= 2),
+    ).toBe(true);
+    expect(autoDefault.tauc).not.toBeNull();
+    expect(autoDefault.tauc!.fitRangeEv[1]).toBeLessThan(3.6);
+    expect(Math.abs(autoDefault.tauc!.bandGapEv - 3.114)).toBeLessThanOrEqual(
+      0.08,
+    );
+
+    const autoMinShift = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      baselineMode: 'min_shift',
+      taucFitRangeEv: null,
+    });
+    expect(autoMinShift.tauc).not.toBeNull();
+    expect(autoMinShift.tauc!.fitRangeEv[1]).toBeLessThan(3.6);
+    expect(Math.abs(autoMinShift.tauc!.bandGapEv - 3.114)).toBeLessThanOrEqual(
+      0.08,
+    );
+
+    const forcedPeakA = computeUvVis(xVals, yVals, {
+      ...defaultUvVisParams,
+      taucFitRangeEv: [3.14, 3.19],
+    });
+    expect(
+      forcedPeakA.warnings.some(
+        (w) => w.code === 'UVVIS_TAUC_PEAK_INSIDE_FIT_WINDOW',
+      ),
+    ).toBe(true);
+    expect(
+      forcedPeakA.warnings.some((w) => w.code === 'UVVIS_TAUC_LOW_R2'),
+    ).toBe(true);
+  });
 });

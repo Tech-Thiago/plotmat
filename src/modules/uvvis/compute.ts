@@ -99,14 +99,15 @@ function applyOptionalSmoothing(
 function findLocalMaximaIndices(values: readonly number[]): number[] {
   const n = values.length;
   const indices: number[] = [];
+  const PLATEAU_EPS = 1e-12;
   let i = 1;
   while (i < n - 1) {
-    if (values[i] > values[i - 1]) {
+    if (values[i] - values[i - 1] > PLATEAU_EPS) {
       let j = i;
-      while (j + 1 < n - 1 && values[j + 1] === values[i]) {
+      while (j + 1 < n - 1 && Math.abs(values[j + 1] - values[i]) <= PLATEAU_EPS) {
         j += 1;
       }
-      if (values[j] > values[j + 1]) {
+      if (values[j] - values[j + 1] > PLATEAU_EPS) {
         indices.push(Math.floor((i + j) / 2));
       }
       i = j + 1;
@@ -117,19 +118,44 @@ function findLocalMaximaIndices(values: readonly number[]): number[] {
   return indices;
 }
 
+function computeMedian(sortedValues: readonly number[]): number {
+  const n = sortedValues.length;
+  if (n === 0) return 0;
+  const mid = Math.floor(n / 2);
+  if (n % 2 === 1) return sortedValues[mid];
+  return (sortedValues[mid - 1] + sortedValues[mid]) / 2;
+}
+
+function estimateNoiseSigmaMad(values: readonly number[]): number {
+  const n = values.length;
+  if (n < 4) return 0;
+
+  const d2: number[] = [];
+  for (let i = 1; i < n - 1; i += 1) {
+    d2.push(values[i + 1] - 2 * values[i] + values[i - 1]);
+  }
+  d2.sort((a, b) => a - b);
+  const medianD2 = computeMedian(d2);
+
+  const absDev = d2.map((v) => Math.abs(v - medianD2)).sort((a, b) => a - b);
+  const mad = computeMedian(absDev);
+  return mad / (0.6745 * Math.sqrt(6));
+}
+
 function computeTopographicProminence(
   values: readonly number[],
   pIdx: number,
 ): number {
   const pVal = values[pIdx];
+  const PLATEAU_EPS = 1e-12;
   let leftMin = pVal;
   for (let l = pIdx - 1; l >= 0; l -= 1) {
-    if (values[l] > pVal) break;
+    if (values[l] - pVal > PLATEAU_EPS) break;
     if (values[l] < leftMin) leftMin = values[l];
   }
   let rightMin = pVal;
   for (let r = pIdx + 1; r < values.length; r += 1) {
-    if (values[r] > pVal) break;
+    if (values[r] - pVal > PLATEAU_EPS) break;
     if (values[r] < rightMin) rightMin = values[r];
   }
   return pVal - Math.max(leftMin, rightMin);
@@ -196,8 +222,13 @@ function detectSpectralPeaks(
     };
   }
 
-  const minProminence = Math.max((maxY - minY) * 0.05, 1e-4);
-  const auxWin = n >= 60 ? 11 : n >= 9 ? 7 : 0;
+  const noiseSigma = estimateNoiseSigmaMad(signalY);
+  const minProminence = Math.max(
+    3.2 * noiseSigma,
+    0.015 * (maxY - minY),
+    1e-4,
+  );
+  const auxWin = n >= 9 ? 7 : 0;
   const detectionY =
     auxWin > 0 ? savitzkyGolay(signalY, auxWin, 2) : signalY;
 
@@ -296,33 +327,22 @@ function selectAutoTaucRange(
     maxIdx = n - 1;
   }
 
-  const findEdgeContiguousSlice = (
-    lowFrac: number,
-    highFrac: number,
-  ): { start: number; end: number } | null => {
-    let end = maxIdx;
-    while (end > 0 && taucAsc[end] > yFloor + highFrac * yAmp) {
-      end -= 1;
-    }
-    if (end < 3) {
-      end = maxIdx;
-    }
-
-    let start = end;
-    while (start > 0 && taucAsc[start - 1] >= yFloor + lowFrac * yAmp) {
-      start -= 1;
-    }
-    if (end - start + 1 < 4) {
-      return null;
-    }
-    return { start, end };
-  };
-
-  let slice = findEdgeContiguousSlice(0.15, 0.85);
-  if (!slice) {
-    slice = findEdgeContiguousSlice(0.04, 0.88);
+  let end = maxIdx;
+  while (end > 3 && taucAsc[end] > yFloor + 0.9 * yAmp) {
+    end -= 1;
   }
-  if (!slice) {
+  if (end < 3) {
+    end = maxIdx;
+  }
+
+  let start = -1;
+  for (let i = 0; i <= end; i += 1) {
+    if (taucAsc[i] >= yFloor + 0.05 * yAmp) {
+      start = i;
+      break;
+    }
+  }
+  if (start === -1 || end - start + 1 < 4) {
     let firstPositive = 0;
     while (firstPositive < maxIdx && taucAsc[firstPositive] <= 0) {
       firstPositive += 1;
@@ -330,8 +350,13 @@ function selectAutoTaucRange(
     if (maxIdx - firstPositive + 1 < 4) {
       return null;
     }
-    slice = { start: firstPositive, end: maxIdx };
+    start = firstPositive;
+    end = maxIdx;
   }
+
+  const slice = { start, end };
+  const avgEdgeSlope =
+    yAmp / Math.max(1e-6, energyAsc[maxIdx] - energyAsc[slice.start]);
 
   const subLen = slice.end - slice.start + 1;
   const x0 = energyAsc[slice.start];
@@ -364,7 +389,7 @@ function selectAutoTaucRange(
 
   const minWindowLen =
     subLen >= 12
-      ? Math.max(6, Math.floor(subLen * 0.12))
+      ? Math.max(8, Math.floor(subLen * 0.12))
       : Math.min(subLen, Math.max(4, Math.floor(subLen * 0.2)));
   const idxStep = subLen > 120 ? Math.ceil(subLen / 90) : 1;
   const maxStartIdx = Math.max(0, subLen - minWindowLen);
@@ -385,7 +410,9 @@ function selectAutoTaucRange(
       const sxy = sxyRaw - (sx * sy) / mCount;
       const syy = syyRaw - (sy * sy) / mCount;
       const slope = sxy / sxx;
-      if (!Number.isFinite(slope) || slope <= 0) continue;
+      if (!Number.isFinite(slope) || slope <= 0 || slope < 0.25 * avgEdgeSlope) {
+        continue;
+      }
 
       const meanXShifted = sx / mCount;
       const meanY = sy / mCount;
@@ -453,29 +480,46 @@ function selectAutoTaucRange(
     return null;
   }
 
-  const highR2Windows = validWindows.filter((w) => w.r2 >= 0.95);
-  const slopePool = highR2Windows.length > 0 ? highR2Windows : validWindows;
-  let maxSlope = 0;
-  for (const w of slopePool) {
-    if (w.slope > maxSlope) maxSlope = w.slope;
-  }
-  if (maxSlope <= 0) {
-    return null;
-  }
+  const GOOD_R2_THRESHOLD = 0.975;
+  const goodWindows = validWindows.filter((w) => w.r2 >= GOOD_R2_THRESHOLD);
 
   let bestWindow = validWindows[0];
   let bestScore = -Infinity;
 
-  for (const w of validWindows) {
-    const score =
-      Math.pow(Math.max(0, w.r2), 8) *
-      Math.pow(w.slope / maxSlope, 0.75) *
-      (0.8 + 0.2 * Math.min(1, w.ySpan / (0.5 * yAmp))) *
-      (1.0 - 0.18 * w.relPos);
+  if (goodWindows.length > 0) {
+    let minGoodStartE = Infinity;
+    for (const w of goodWindows) {
+      const startE = energyAsc[w.startIdx];
+      if (startE < minGoodStartE) {
+        minGoodStartE = startE;
+      }
+    }
+    const earliestPool = goodWindows.filter(
+      (w) => energyAsc[w.startIdx] <= minGoodStartE + 0.08,
+    );
+    for (const w of earliestPool) {
+      const startE = energyAsc[w.startIdx];
+      const score =
+        Math.pow(w.r2, 4) *
+        (0.75 + 0.25 * Math.min(1, w.ySpan / (0.45 * yAmp))) *
+        (1.0 - 0.1 * ((startE - minGoodStartE) / 0.08));
 
-    if (score > bestScore) {
-      bestScore = score;
-      bestWindow = w;
+      if (score > bestScore) {
+        bestScore = score;
+        bestWindow = w;
+      }
+    }
+  } else {
+    for (const w of validWindows) {
+      const score =
+        w.r2 *
+        (0.8 + 0.2 * Math.min(1, w.ySpan / (0.45 * yAmp))) *
+        (1.0 - 0.05 * w.relPos);
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestWindow = w;
+      }
     }
   }
 
