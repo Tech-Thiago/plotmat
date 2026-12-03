@@ -202,7 +202,7 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
     const showDtgRightAxis =
       mode === 'tga' &&
       options.showDtg &&
-      !(isStacked && series.length > 1) &&
+      !isStacked &&
       Boolean(activeEntry?.result.tga);
 
     const customCount = useMemo(() => {
@@ -498,62 +498,110 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
         id: string;
         px: number;
         py: number;
+        labelX: number;
         labelY: number;
+        textAnchor: 'start' | 'middle';
         label: string;
         color: string;
       }> = [];
 
-      const labelW = 86;
+      const boxesOverlap = (
+        ax: number,
+        ay: number,
+        aw: number,
+        ah: number,
+        bx: number,
+        by: number,
+        bw: number,
+        bh: number,
+      ) =>
+        Math.abs(ax - bx) < (aw + bw) * 0.5 &&
+        Math.abs(ay - by) < (ah + bh) * 0.5;
+
+      const labelW = 84;
       const labelH = 14;
 
       for (const step of steps) {
-        const candidates = [
-          {
-            id: `onset-${step.index}`,
-            tempC: step.tOnsetC,
-            label: `Ton ${formatTickValue(step.tOnsetC, 50)} °C`,
-            color: '#0369a1',
-          },
-          {
-            id: `tmax-${step.index}`,
-            tempC: step.tPeakDtgC,
-            label: `Tmáx ${formatTickValue(step.tPeakDtgC, 50)} °C`,
-            color: '#b91c1c',
-          },
-        ];
-
-        for (const cand of candidates) {
-          const px = xScale(cand.tempC);
-          if (!Number.isFinite(px) || px < 18 || px > innerWidth - 18) continue;
-          const massVal = interpolateYAt(xs, ys, cand.tempC) + offset;
-          const py = yScale(massVal);
-          if (!Number.isFinite(py)) continue;
-
-          let labelY = Math.max(14, py - 14);
-          let attempts = 0;
-          while (
-            attempts < 6 &&
-            placed.some(
-              (p) =>
-                Math.abs(p.px - px) < labelW &&
-                Math.abs(p.labelY - labelY) < labelH,
-            )
-          ) {
-            labelY = py + 16 + attempts * 14;
-            if (labelY > innerHeight - 8) {
-              labelY = Math.max(14, py - 16 - attempts * 14);
+        // 1. Tonset: acima do ombro inicial da curva
+        const pxOn = xScale(step.tOnsetC);
+        if (Number.isFinite(pxOn) && pxOn >= 18 && pxOn <= innerWidth - 18) {
+          const pyOn = yScale(interpolateYAt(xs, ys, step.tOnsetC) + offset);
+          if (Number.isFinite(pyOn)) {
+            let labelY = Math.max(14, pyOn - 14);
+            let attempts = 0;
+            while (
+              attempts < 5 &&
+              placed.some((p) => {
+                const pCenterX = p.textAnchor === 'start' ? p.labelX + labelW * 0.5 : p.labelX;
+                return boxesOverlap(pxOn, labelY, labelW, labelH, pCenterX, p.labelY, labelW, labelH);
+              })
+            ) {
+              labelY = Math.max(14, pyOn - 14 - (attempts + 1) * 14);
+              attempts += 1;
             }
-            attempts += 1;
+            placed.push({
+              id: `onset-${step.index}`,
+              px: pxOn,
+              py: pyOn,
+              labelX: pxOn,
+              labelY,
+              textAnchor: 'middle',
+              label: `Ton ${formatTickValue(step.tOnsetC, 50)} °C`,
+              color: '#0369a1',
+            });
           }
+        }
 
-          placed.push({
-            id: cand.id,
-            px,
-            py,
-            labelY,
-            label: cand.label,
-            color: cand.color,
-          });
+        // 2. Tmáx (pico DTG): deslocado para fora da curva (à direita ou abaixo do ponto de inflexão)
+        const pxMax = xScale(step.tPeakDtgC);
+        if (Number.isFinite(pxMax) && pxMax >= 18 && pxMax <= innerWidth - 18) {
+          const pyMax = yScale(interpolateYAt(xs, ys, step.tPeakDtgC) + offset);
+          if (Number.isFinite(pyMax)) {
+            const canPlaceRight = pxMax + 14 + labelW <= innerWidth - 4;
+            const candidatePositions: Array<{
+              lx: number;
+              ly: number;
+              anchor: 'start' | 'middle';
+            }> = canPlaceRight
+              ? [
+                  { lx: pxMax + 12, ly: Math.min(innerHeight - 10, Math.max(14, pyMax + 3)), anchor: 'start' },
+                  { lx: pxMax + 12, ly: Math.min(innerHeight - 10, pyMax + 17), anchor: 'start' },
+                  { lx: pxMax, ly: Math.min(innerHeight - 8, pyMax + 20), anchor: 'middle' },
+                  { lx: pxMax + 12, ly: Math.max(14, pyMax - 12), anchor: 'start' },
+                ]
+              : [
+                  { lx: pxMax, ly: Math.min(innerHeight - 8, pyMax + 18), anchor: 'middle' },
+                  { lx: pxMax, ly: Math.min(innerHeight - 8, pyMax + 32), anchor: 'middle' },
+                  { lx: pxMax, ly: Math.max(14, pyMax - 18), anchor: 'middle' },
+                ];
+
+            let chosen = candidatePositions[0];
+            for (const cand of candidatePositions) {
+              const candCenterX = cand.anchor === 'start' ? cand.lx + labelW * 0.5 : cand.lx;
+              const collidesWithLabel = placed.some((p) => {
+                const pCenterX = p.textAnchor === 'start' ? p.labelX + labelW * 0.5 : p.labelX;
+                return boxesOverlap(candCenterX, cand.ly, labelW, labelH, pCenterX, p.labelY, labelW, labelH);
+              });
+              const collidesWithPoint = placed.some((p) =>
+                boxesOverlap(candCenterX, cand.ly, labelW, labelH, p.px, p.py, 12, 12),
+              );
+              if (!collidesWithLabel && !collidesWithPoint) {
+                chosen = cand;
+                break;
+              }
+            }
+
+            placed.push({
+              id: `tmax-${step.index}`,
+              px: pxMax,
+              py: pyMax,
+              labelX: chosen.lx,
+              labelY: chosen.ly,
+              textAnchor: chosen.anchor,
+              label: `Tmáx ${formatTickValue(step.tPeakDtgC, 50)} °C`,
+              color: '#b91c1c',
+            });
+          }
         }
       }
       return placed;
@@ -576,7 +624,9 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
         id: string;
         px: number;
         py: number;
+        labelX: number;
         labelY: number;
+        textAnchor: 'start' | 'middle' | 'end';
         label: string;
         color: string;
       }> = [];
@@ -590,6 +640,7 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
         label: string,
         color: string,
         preferBelow: boolean,
+        isOnset = false,
       ) => {
         const px = xScale(tempC);
         if (!Number.isFinite(px) || px < 18 || px > innerWidth - 18) return;
@@ -597,27 +648,47 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
         const py = yScale(yVal);
         if (!Number.isFinite(py)) return;
 
+        // Para Ton próximo à base/subida de picos adjacentes, desloca levemente à esquerda e dá respiro vertical
+        const useLeftShift = isOnset && px > labelW + 14;
+        const labelX = useLeftShift ? px - 8 : px;
+        const textAnchor: 'start' | 'middle' | 'end' = useLeftShift
+          ? 'end'
+          : 'middle';
+        const candCenterX =
+          textAnchor === 'end' ? labelX - labelW * 0.5 : labelX;
+
+        const baseGap = isOnset ? 22 : 16;
         let labelY = preferBelow
-          ? Math.min(innerHeight - 8, py + 18)
-          : Math.max(14, py - 14);
+          ? Math.min(innerHeight - 8, py + baseGap)
+          : Math.max(14, py - baseGap + 2);
 
         let attempts = 0;
         while (
           attempts < 6 &&
-          placed.some(
-            (p) =>
-              Math.abs(p.px - px) < labelW &&
-              Math.abs(p.labelY - labelY) < labelH,
-          )
+          placed.some((p) => {
+            const pCenterX =
+              p.textAnchor === 'end'
+                ? p.labelX - labelW * 0.5
+                : p.textAnchor === 'start'
+                  ? p.labelX + labelW * 0.5
+                  : p.labelX;
+            const hitsLabel =
+              Math.abs(pCenterX - candCenterX) < labelW &&
+              Math.abs(p.labelY - labelY) < labelH;
+            const hitsPoint =
+              Math.abs(p.px - candCenterX) < labelW * 0.55 &&
+              Math.abs(p.py - labelY) < 12;
+            return hitsLabel || hitsPoint;
+          })
         ) {
           const step = (attempts + 1) * 14;
           labelY = preferBelow
-            ? Math.min(innerHeight - 8, py + 18 + step)
-            : Math.max(14, py - 14 - step);
+            ? Math.min(innerHeight - 8, py + baseGap + step)
+            : Math.max(14, py - baseGap + 2 - step);
           attempts += 1;
         }
 
-        placed.push({ id, px, py, labelY, label, color });
+        placed.push({ id, px, py, labelX, labelY, textAnchor, label, color });
       };
 
       if (dsc.primaryTg) {
@@ -655,6 +726,7 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
           `Ton ${formatTickValue(peak.tOnsetC, 50)} °C`,
           '#475569',
           isUp,
+          true,
         );
       }
 
@@ -739,7 +811,13 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
               {mode === 'tga' ? (
                 <>
                   <Switch
-                    checked={options.showDtg}
+                    checked={options.showDtg && !isStacked}
+                    disabled={isStacked}
+                    title={
+                      isStacked
+                        ? 'DTG disponível apenas no modo Sobreposto'
+                        : undefined
+                    }
                     onChange={(checked) =>
                       onChangeOptions({ ...options, showDtg: checked })
                     }
@@ -1127,8 +1205,12 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                           <line
                             x1={m.px}
                             y1={m.py}
-                            x2={m.px}
-                            y2={m.labelY + (m.labelY < m.py ? 3 : -9)}
+                            x2={m.textAnchor === 'start' ? m.labelX - 3 : m.labelX}
+                            y2={
+                              m.textAnchor === 'start'
+                                ? m.labelY - 3
+                                : m.labelY + (m.labelY < m.py ? 3 : -9)
+                            }
                             stroke={m.color}
                             strokeWidth={0.9}
                             strokeDasharray="2 2"
@@ -1142,9 +1224,9 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                             strokeWidth={1}
                           />
                           <text
-                            x={m.px}
+                            x={m.labelX}
                             y={m.labelY}
-                            textAnchor="middle"
+                            textAnchor={m.textAnchor}
                             fill={m.color}
                             fontSize={9.5}
                             fontWeight={600}
@@ -1161,7 +1243,7 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                           <line
                             x1={m.px}
                             y1={m.py}
-                            x2={m.px}
+                            x2={m.labelX}
                             y2={m.labelY + (m.labelY < m.py ? 3 : -9)}
                             stroke={m.color}
                             strokeWidth={0.9}
@@ -1176,9 +1258,9 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                             strokeWidth={1}
                           />
                           <text
-                            x={m.px}
+                            x={m.labelX}
                             y={m.labelY}
-                            textAnchor="middle"
+                            textAnchor={m.textAnchor}
                             fill={m.color}
                             fontSize={9.5}
                             fontWeight={600}

@@ -42,12 +42,24 @@ export interface ThermalSpecimenSession {
   computeError: string | null;
 }
 
-const TEMPERATURE_HINT_RE =
-  /(?:temp|temperatura|°\s*c|deg\s*c|kelvin|\btemp\b|\bt\b|\bc\b|\bk\b)/i;
+const TIME_COLUMN_RE = /\b(tempo|time|min|sec|seg)\b/i;
+const TEMP_EXPLICIT_RE =
+  /(?:temperatura|temperature|°\s*c|deg\s*c|\(\s*c\s*\)|\(\s*k\s*\)|kelvin|\btemp\b)/i;
+const TEMP_FALLBACK_RE = /\b(t|c|k)\b/i;
 const TGA_MASS_HINT_RE =
-  /(?:mass|massa|weight|peso|\btga\b|\btg\b|wt\s*%|%\s*w|%\s*m|\bmg\b)/i;
+  /(?:mass|massa|weight|peso|\btga\b|\btg\b|wt\s*%|%\s*w|%\s*m|\bmg\b|%)/i;
 const DSC_HEAT_FLOW_HINT_RE =
-  /(?:heat\s*flow|fluxo\s*(?:de\s*)?calor|\bdsc\b|w\s*\/\s*g|mw\s*\/\s*mg|\bmw\b|endo|exo)/i;
+  /(?:heat|fluxo|\bdsc\b|w\s*\/\s*g|mw\s*\/\s*mg|\bmw\b|endo|exo)/i;
+const KELVIN_HEADER_RE = /(?:\(\s*k\s*\)|kelvin|\btemp(?:erature|eratura)?\s*k\b)/i;
+const MW_UNIT_RE = /\bmw\b/i;
+const MW_PER_MG_RE = /mw\s*\/\s*mg/i;
+
+function isTimeOnlyColumn(headerText: string): boolean {
+  return (
+    TIME_COLUMN_RE.test(headerText) &&
+    !/(?:temperatura|temperature)/i.test(headerText)
+  );
+}
 
 function cloneThermalParams(
   params: ResolvedThermalParams,
@@ -132,18 +144,31 @@ export function guessThermalColumns(
     return { xColIndex: 0, yColIndex: 0 };
   }
 
-  let xColIndex = cols.findIndex((col) =>
-    TEMPERATURE_HINT_RE.test(`${col.name} ${col.unit ?? ''}`),
-  );
+  let xColIndex = cols.findIndex((col) => {
+    const headerText = `${col.name} ${col.unit ?? ''}`;
+    return TEMP_EXPLICIT_RE.test(headerText) && !isTimeOnlyColumn(headerText);
+  });
+  if (xColIndex === -1) {
+    xColIndex = cols.findIndex((col) => {
+      const headerText = `${col.name} ${col.unit ?? ''}`;
+      return TEMP_FALLBACK_RE.test(headerText) && !isTimeOnlyColumn(headerText);
+    });
+  }
+  if (xColIndex === -1) {
+    xColIndex = cols.findIndex(
+      (col) => !isTimeOnlyColumn(`${col.name} ${col.unit ?? ''}`),
+    );
+  }
   if (xColIndex === -1) {
     xColIndex = 0;
   }
 
   const findYByRegex = (re: RegExp) =>
-    cols.findIndex(
-      (col, idx) =>
-        idx !== xColIndex && re.test(`${col.name} ${col.unit ?? ''}`),
-    );
+    cols.findIndex((col, idx) => {
+      if (idx === xColIndex) return false;
+      const headerText = `${col.name} ${col.unit ?? ''}`;
+      return !isTimeOnlyColumn(headerText) && re.test(headerText);
+    });
 
   const dscMatch = findYByRegex(DSC_HEAT_FLOW_HINT_RE);
   const tgaMatch = findYByRegex(TGA_MASS_HINT_RE);
@@ -177,6 +202,13 @@ export function guessThermalColumns(
     }
   }
 
+  if (yColIndex === -1) {
+    yColIndex = cols.findIndex(
+      (col, idx) =>
+        idx !== xColIndex &&
+        !isTimeOnlyColumn(`${col.name} ${col.unit ?? ''}`),
+    );
+  }
   if (yColIndex === -1) {
     yColIndex = cols.findIndex((_, idx) => idx !== xColIndex);
   }
@@ -258,6 +290,7 @@ function buildSessionFromRaw(options: {
   xColOverride?: number;
   yColOverride?: number;
   paramsOverride?: Partial<ThermalParams>;
+  forceMode?: boolean;
 }): ThermalSpecimenSession {
   const {
     id,
@@ -271,6 +304,7 @@ function buildSessionFromRaw(options: {
     xColOverride,
     yColOverride,
     paramsOverride,
+    forceMode = false,
   } = options;
 
   const parseOptions: ParserOverrideState = {};
@@ -299,11 +333,41 @@ function buildSessionFromRaw(options: {
     parsedTable,
   );
 
-  const effectiveMode =
-    paramsOverride?.mode ?? guessed.detectedModeHint ?? defaultThermalParams.mode;
+  const effectiveMode: ThermalMode = forceMode
+    ? (paramsOverride?.mode ?? guessed.detectedModeHint ?? defaultThermalParams.mode)
+    : (guessed.detectedModeHint ?? paramsOverride?.mode ?? defaultThermalParams.mode);
+
+  const xCol = parsedTable.columns[clamped.xColIndex];
+  const yCol = parsedTable.columns[clamped.yColIndex];
+
+  const xHeader = xCol ? `${xCol.name} ${xCol.unit ?? ''}` : '';
+  const xUnitUpper = xCol?.unit?.trim().toUpperCase();
+  const finiteTemps = xCol ? xCol.values.filter(Number.isFinite) : [];
+  const minTemp = finiteTemps.length > 0 ? Math.min(...finiteTemps) : NaN;
+  const looksLikeKelvinHeader =
+    xUnitUpper === 'K' || KELVIN_HEADER_RE.test(xHeader);
+  const looksLikeKelvinValues =
+    finiteTemps.length > 0 &&
+    minTemp > 200 &&
+    finiteTemps.every((v) => v > 250);
+  const detectedTempUnit =
+    paramsOverride?.temperatureUnit ??
+    (looksLikeKelvinHeader || looksLikeKelvinValues ? 'K' : 'C');
+
+  const yHeader = yCol ? `${yCol.name} ${yCol.unit ?? ''}` : '';
+  const detectedHeatFlowUnit =
+    paramsOverride?.heatFlowUnit ??
+    (effectiveMode === 'dsc' &&
+    MW_UNIT_RE.test(yHeader) &&
+    !MW_PER_MG_RE.test(yHeader)
+      ? 'mW'
+      : undefined);
+
   const params = resolveWithDefaults({
     ...paramsOverride,
     mode: effectiveMode,
+    temperatureUnit: detectedTempUnit,
+    ...(detectedHeatFlowUnit ? { heatFlowUnit: detectedHeatFlowUnit } : {}),
   });
 
   const cleanName = customName?.trim() || fileName.replace(/\.[^.]+$/, '');
@@ -385,6 +449,9 @@ export function useThermalWorkspace(initialMode: ThermalMode = 'tga') {
             paramsOverride: { mode: defaultModeRef.current },
           }),
         );
+        if (created[0]) {
+          defaultModeRef.current = created[0].params.mode;
+        }
         return [...prev, ...created];
       });
 
@@ -413,6 +480,7 @@ export function useThermalWorkspace(initialMode: ThermalMode = 'tga') {
         xColOverride: 0,
         yColOverride: 1,
         paramsOverride: preset.recommendedParams,
+        forceMode: true,
       });
 
       setSpecimens([created]);

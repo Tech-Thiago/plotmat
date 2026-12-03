@@ -4,6 +4,8 @@ import {
   buildTsvTable,
 } from '../../core/export/tableExport.ts';
 import { savitzkyGolayDerivative } from '../../core/math/index.ts';
+import { parseTabularData } from '../../core/parser/index.ts';
+import { guessThermalColumns } from '../../hooks/useThermalWorkspace.ts';
 import { techniqueRegistry } from '../registry.ts';
 import {
   buildDscEventsTableData,
@@ -433,5 +435,81 @@ describe('modules/thermal — Etapa 1 (Motor de Cálculo TGA / DSC)', () => {
     expect(dscTsv).toContain('Transição vítrea (Tg)');
     expect(dscTsv).toContain('Fusão (Tm)');
     expect(buildLatexTable(dscSummaryTab)).toContain('\\toprule');
+  });
+
+  it('7. guessThermalColumns ignora coluna de Tempo e seleciona Temperatura (°C) e Massa (mg) + dupla fusão DSC sem falso exotérmico', () => {
+    const csv3Cols = [
+      'Tempo (min);Temperatura (°C);Massa (mg)',
+      '0,0;30,0;10,00',
+      '1,0;40,0;9,98',
+      '2,0;50,0;9,95',
+      '3,0;60,0;9,92',
+      '4,0;70,0;9,90',
+    ].join('\n');
+
+    const parsed = parseTabularData(csv3Cols, { fileName: 'tga_3col.csv' });
+    const guessed = guessThermalColumns(parsed);
+    expect(guessed.xColIndex).toBe(1);
+    expect(guessed.yColIndex).toBe(2);
+    expect(guessed.detectedModeHint).toBe('tga');
+
+    // Dupla fusão endotérmica sobreposta (235 °C e 255 °C): não deve gerar falso pico exotérmico no vale
+    const tempDsc = buildGrid(150, 290, 0.5);
+    const doubleMelt = tempDsc.map(
+      (T) =>
+        0.02 +
+        gaussianPeak(T, 235, 25 / 6, 4.5) +
+        gaussianPeak(T, 255, 35 / 6, 4.5),
+    );
+    const resDouble = computeThermal(
+      { rawTemperature: tempDsc, rawSignal: doubleMelt },
+      { mode: 'dsc', heatFlowConvention: 'exo_down', detectTg: true },
+    );
+    expect(resDouble.dsc!.peaks.every((p) => p.type === 'endothermic')).toBe(true);
+    expect(resDouble.dsc!.peaks.length).toBe(2);
+
+    // Cenário completo: Tg ~ 62 °C, Tcc ~ 105 °C e dupla fusão (152 °C e 168 °C)
+    const tempBoss = buildGrid(25, 220, 0.5);
+    const bossSignal = tempBoss.map((T) => {
+      const base = 0.01 + 0.0003 * (T - 25);
+      const tg = 0.07 * 0.5 * (1 + Math.tanh((T - 62) / 3.5));
+      const tcc = -gaussianPeak(T, 105, 18 / 6, 5.5);
+      const tm1 = gaussianPeak(T, 152, 22 / 6, 4.5);
+      const tm2 = gaussianPeak(T, 168, 34 / 6, 4.5);
+      return base + tg + tcc + tm1 + tm2;
+    });
+    const resBoss = computeThermal(
+      { rawTemperature: tempBoss, rawSignal: bossSignal },
+      { mode: 'dsc', heatFlowConvention: 'exo_down', heatingRateCPerMin: 10, detectTg: true },
+    );
+
+    expect(resBoss.dsc!.primaryTg).not.toBeNull();
+    expect(Math.abs(resBoss.dsc!.primaryTg!.tMidC - 62)).toBeLessThan(3);
+
+    const endoBoss = resBoss.dsc!.peaks.filter((p) => p.type === 'endothermic');
+    const exoBoss = resBoss.dsc!.peaks.filter((p) => p.type === 'exothermic');
+    expect(exoBoss).toHaveLength(1);
+    expect(Math.abs(exoBoss[0].tPeakC - 105)).toBeLessThan(2);
+    expect(endoBoss).toHaveLength(2);
+    expect(Math.abs(endoBoss[0].tPeakC - 152)).toBeLessThan(2);
+    expect(Math.abs(endoBoss[1].tPeakC - 168)).toBeLessThan(2);
+    expect(endoBoss[0].tEndC).toBeCloseTo(endoBoss[1].tStartC, 6);
+
+    // Convenção exo_up (+) com linha de base inclinada/curvada + Tg moderada + Tcc + Tm
+    const exoUpCurved = tempBoss.map((T) => {
+      const base = 0.05 - 0.0012 * (T - 25) - 0.000004 * (T - 25) ** 2;
+      const tgEndoDown = -0.04 * 0.5 * (1 + Math.tanh((T - 65) / 4));
+      const tccExoUp = gaussianPeak(T, 110, 20 / 6, 5);
+      const tmEndoDown = -gaussianPeak(T, 165, 45 / 6, 5);
+      return base + tgEndoDown + tccExoUp + tmEndoDown;
+    });
+    const resExoUp = computeThermal(
+      { rawTemperature: tempBoss, rawSignal: exoUpCurved },
+      { mode: 'dsc', heatFlowConvention: 'exo_up', heatingRateCPerMin: 10, detectTg: true },
+    );
+    expect(resExoUp.dsc!.primaryTg).not.toBeNull();
+    expect(Math.abs(resExoUp.dsc!.primaryTg!.tMidC - 65)).toBeLessThan(3);
+    expect(resExoUp.dsc!.peaks.some((p) => p.type === 'exothermic')).toBe(true);
+    expect(resExoUp.dsc!.peaks.some((p) => p.type === 'endothermic')).toBe(true);
   });
 });

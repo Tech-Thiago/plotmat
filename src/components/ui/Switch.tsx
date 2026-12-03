@@ -2,6 +2,7 @@ export interface SwitchProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label?: string;
+  title?: string;
   size?: 'sm' | 'md';
   disabled?: boolean;
   className?: string;
@@ -14,6 +15,7 @@ export function Switch({
   checked,
   onChange,
   label,
+  title,
   size = 'sm',
   disabled = false,
   className = '',
@@ -35,6 +37,7 @@ export function Switch({
       role="switch"
       aria-checked={checked}
       disabled={disabled}
+      title={title}
       onClick={() => onChange(!checked)}
       className={`group inline-flex items-center gap-2.5 text-left select-none disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
     >

@@ -389,12 +389,37 @@ function computeTga(
       score: lossRate[c.index],
     }));
 
-  const mergedCandidates = mergeClosePeaks(
+  const closeMerged = mergeClosePeaks(
     rawCandidates,
     temperatureC,
-    10,
+    15,
     Math.max(5, Math.floor(dtgWin / 2)),
   );
+
+  // Mescla picos DTG adjacentes cujo vale intermediário não retorna próximo da linha de base (> 40% do menor pico)
+  const mergedCandidates = [...closeMerged];
+  let didMergeDtg = true;
+  while (didMergeDtg && mergedCandidates.length > 1) {
+    didMergeDtg = false;
+    for (let i = 0; i < mergedCandidates.length - 1; i += 1) {
+      const a = mergedCandidates[i];
+      const b = mergedCandidates[i + 1];
+      let minValley = Infinity;
+      for (let k = a.index; k <= b.index; k += 1) {
+        if (lossRate[k] < minValley) minValley = lossRate[k];
+      }
+      const smallerPeak = Math.min(lossRate[a.index], lossRate[b.index]);
+      if (
+        Math.abs(temperatureC[b.index] - temperatureC[a.index]) < 15 ||
+        minValley > 0.4 * smallerPeak
+      ) {
+        const winner = a.score >= b.score ? a : b;
+        mergedCandidates.splice(i, 2, winner);
+        didMergeDtg = true;
+        break;
+      }
+    }
+  }
 
   const delimitBoundaries = (peakIndices: readonly number[]) => {
     const boundaries: Array<{ peakIdx: number; startIdx: number; endIdx: number }> =
@@ -697,16 +722,46 @@ function computeDsc(
     (a, b) => a.index - b.index,
   );
 
-  // Remove falsos picos de platô adjacentes a um pico de sinal oposto (ex.: platô pós-Tg antes de Tcc)
-  const allCandidates = rawCombined.filter((cand, idx) => {
+  // Passo 1: remove vales entre dois picos do mesmo sinal (ex.: mínimo entre dupla fusão DSC) que não cruzam a linha de base
+  const baselineMed = computeMedian(endoSignal);
+  const withoutValleys = rawCombined.filter((cand, idx) => {
     const pk = cand.index;
     const s = cand.type === 'endothermic' ? 1 : -1;
 
-    if (idx + 1 < rawCombined.length && rawCombined[idx + 1].type !== cand.type) {
-      const opp = rawCombined[idx + 1];
-      const leftLimit = idx > 0 ? rawCombined[idx - 1].index : 0;
+    if (
+      idx - 1 >= 0 &&
+      idx + 1 < rawCombined.length &&
+      rawCombined[idx - 1].type !== cand.type &&
+      rawCombined[idx + 1].type !== cand.type
+    ) {
+      if (s * (endoSignal[pk] - baselineMed) <= 2 * noiseSigma) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+
+  // Passo 2: remove falsos picos de platô adjacentes a um pico de sinal oposto (ex.: platô pós-Tg antes de Tcc)
+  const allCandidates = withoutValleys.filter((cand, idx) => {
+    const pk = cand.index;
+    const s = cand.type === 'endothermic' ? 1 : -1;
+
+    const hasSameSignLeft =
+      idx - 1 >= 0 && withoutValleys[idx - 1].type === cand.type;
+    const hasSameSignRight =
+      idx + 1 < withoutValleys.length &&
+      withoutValleys[idx + 1].type === cand.type;
+
+    if (
+      !hasSameSignLeft &&
+      idx + 1 < withoutValleys.length &&
+      withoutValleys[idx + 1].type !== cand.type
+    ) {
+      const opp = withoutValleys[idx + 1];
+      const leftLimit = idx > 0 ? withoutValleys[idx - 1].index : 0;
       const rightLimit =
-        idx + 2 < rawCombined.length ? rawCombined[idx + 2].index : n - 1;
+        idx + 2 < withoutValleys.length ? withoutValleys[idx + 2].index : n - 1;
 
       let leftBaseIdx = pk;
       let minLeftVal = s * endoSignal[pk];
@@ -751,17 +806,26 @@ function computeDsc(
         const frac =
           (temperatureC[pk] - temperatureC[leftBaseIdx]) / spanT;
         const chordY = minLeftVal + frac * (maxAfterVal - minLeftVal);
-        if (s * endoSignal[pk] - chordY < promThreshold) {
+        // Também rejeita rampa/platô largo pré-Tcc quando o sinal após o pico oposto retorna próximo ao nível de pk
+        if (
+          s * endoSignal[pk] - chordY < promThreshold ||
+          (minLeftVal < maxAfterVal &&
+            s * endoSignal[pk] - maxAfterVal < promThreshold)
+        ) {
           return false;
         }
       }
     }
 
-    if (idx - 1 >= 0 && rawCombined[idx - 1].type !== cand.type) {
-      const opp = rawCombined[idx - 1];
-      const leftLimit = idx - 2 >= 0 ? rawCombined[idx - 2].index : 0;
+    if (
+      !hasSameSignRight &&
+      idx - 1 >= 0 &&
+      withoutValleys[idx - 1].type !== cand.type
+    ) {
+      const opp = withoutValleys[idx - 1];
+      const leftLimit = idx - 2 >= 0 ? withoutValleys[idx - 2].index : 0;
       const rightLimit =
-        idx + 1 < rawCombined.length ? rawCombined[idx + 1].index : n - 1;
+        idx + 1 < withoutValleys.length ? withoutValleys[idx + 1].index : n - 1;
 
       let beforeOppIdx = opp.index;
       let maxBeforeVal = s * endoSignal[opp.index];
@@ -822,12 +886,46 @@ function computeDsc(
     const pkInit = cand.index;
     const sign = cand.type === 'endothermic' ? 1 : -1;
 
-    const boundLeft =
-      p > 0 ? Math.floor(0.5 * (allCandidates[p - 1].index + pkInit)) : 0;
-    const boundRight =
-      p + 1 < allCandidates.length
-        ? Math.ceil(0.5 * (pkInit + allCandidates[p + 1].index))
-        : n - 1;
+    const hasSameSignLeft =
+      p > 0 && allCandidates[p - 1].type === cand.type;
+    const hasSameSignRight =
+      p + 1 < allCandidates.length && allCandidates[p + 1].type === cand.type;
+
+    let boundLeft = 0;
+    if (p > 0) {
+      if (hasSameSignLeft) {
+        let valleyIdx = allCandidates[p - 1].index;
+        let minVal = sign * endoSignal[valleyIdx];
+        for (let i = allCandidates[p - 1].index + 1; i <= pkInit; i += 1) {
+          const v = sign * endoSignal[i];
+          if (v < minVal) {
+            minVal = v;
+            valleyIdx = i;
+          }
+        }
+        boundLeft = valleyIdx;
+      } else {
+        boundLeft = Math.floor(0.5 * (allCandidates[p - 1].index + pkInit));
+      }
+    }
+
+    let boundRight = n - 1;
+    if (p + 1 < allCandidates.length) {
+      if (hasSameSignRight) {
+        let valleyIdx = pkInit;
+        let minVal = sign * endoSignal[pkInit];
+        for (let i = pkInit + 1; i <= allCandidates[p + 1].index; i += 1) {
+          const v = sign * endoSignal[i];
+          if (v < minVal) {
+            minVal = v;
+            valleyIdx = i;
+          }
+        }
+        boundRight = valleyIdx;
+      } else {
+        boundRight = Math.ceil(0.5 * (pkInit + allCandidates[p + 1].index));
+      }
+    }
 
     if (boundRight - boundLeft < 4) continue;
 
@@ -891,17 +989,25 @@ function computeDsc(
     const maxRightTemp = temperatureC[pkInit] + 5 * hwhmRightC;
 
     let startIdx = maxDuIdx;
-    while (startIdx > boundLeft && temperatureC[startIdx] >= minLeftTemp) {
-      const exc = sign * dEndoDt[startIdx] - bgSlopeLeft;
-      if (exc <= stopLeft) break;
-      startIdx -= 1;
+    if (hasSameSignLeft) {
+      startIdx = boundLeft;
+    } else {
+      while (startIdx > boundLeft && temperatureC[startIdx] >= minLeftTemp) {
+        const exc = sign * dEndoDt[startIdx] - bgSlopeLeft;
+        if (exc <= stopLeft) break;
+        startIdx -= 1;
+      }
     }
 
     let endIdx = minDuIdx;
-    while (endIdx < boundRight && temperatureC[endIdx] <= maxRightTemp) {
-      const exc = -(sign * dEndoDt[endIdx] - bgSlopeRight);
-      if (exc <= stopRight) break;
-      endIdx += 1;
+    if (hasSameSignRight) {
+      endIdx = boundRight;
+    } else {
+      while (endIdx < boundRight && temperatureC[endIdx] <= maxRightTemp) {
+        const exc = -(sign * dEndoDt[endIdx] - bgSlopeRight);
+        if (exc <= stopRight) break;
+        endIdx += 1;
+      }
     }
 
     if (endIdx - startIdx < 4) continue;
@@ -928,7 +1034,21 @@ function computeDsc(
       }
     }
 
-    if (bestNetHeight < promThreshold) continue;
+    const minRequiredHeight =
+      hasSameSignLeft || hasSameSignRight
+        ? Math.max(3 * noiseSigma, 0.2 * promThreshold)
+        : promThreshold;
+    if (bestNetHeight < minRequiredHeight) continue;
+
+    // Garante formato unimodal com retorno consistente à linha de base para picos não sobrepostos
+    if (!hasSameSignLeft && !hasSameSignRight) {
+      const sPk = sign * endoSignal[pk];
+      const sStart = sign * yStartEndo;
+      const sEnd = sign * yEndEndo;
+      if (sPk - Math.max(sStart, sEnd) < 0.4 * promThreshold) {
+        continue;
+      }
+    }
 
     // Flancos dentro de [startIdx, endIdx] para tangentes ASTM E794 / ISO 11357
     let ascIdx = startIdx;
@@ -1045,8 +1165,8 @@ function computeDsc(
     const masked = new Array<boolean>(n).fill(false);
     for (const item of internalPeaks) {
       const pad = Math.max(
-        2,
-        Math.round(0.05 * (item.endIdx - item.startIdx)),
+        4,
+        Math.round(0.1 * (item.endIdx - item.startIdx)),
       );
       const from = Math.max(0, item.startIdx - pad);
       const to = Math.min(n - 1, item.endIdx + pad);
@@ -1135,9 +1255,9 @@ function computeDsc(
       const stepHeight = postAtInf - preAtInf;
 
       const minStepHeight = Math.max(
-        5 * noiseSigma,
-        0.005 * signalRange,
-        4 * Math.max(preFit.rmse, postFit.rmse),
+        4 * noiseSigma,
+        0.002 * signalRange,
+        3 * Math.max(preFit.rmse, postFit.rmse),
       );
       if (stepHeight <= minStepHeight) continue;
 
@@ -1146,7 +1266,26 @@ function computeDsc(
         postFit.slope * tSegEnd +
         postFit.intercept -
         (preFit.slope * tSegEnd + preFit.intercept);
-      if (endGap <= 0.35 * stepHeight) continue;
+      if (endGap <= 0.25 * stepHeight) continue;
+
+      // Garante que o sinal real após a inflexão permaneça em platô (descontando eventual inclinação da linha de base)
+      const tailSlice = endoSignal.slice(
+        Math.max(transRightIdx, sEnd - 4),
+        sEnd + 1,
+      );
+      const actualTailVal = computeMedian(tailSlice);
+      const preAtTail = preFit.slope * tSegEnd + preFit.intercept;
+      if (actualTailVal - preAtTail <= 0.25 * stepHeight) continue;
+
+      let postMaxExcess = -Infinity;
+      for (let i = transRightIdx; i <= sEnd; i += 1) {
+        const exc =
+          endoSignal[i] - (preFit.slope * temperatureC[i] + preFit.intercept);
+        if (exc > postMaxExcess) postMaxExcess = exc;
+      }
+      if (postMaxExcess - (actualTailVal - preAtTail) > 0.65 * stepHeight) {
+        continue;
+      }
 
       const infSlope = dEndoDt[infIdx];
       const infIntercept = endoSignal[infIdx] - infSlope * tInf;
@@ -1189,6 +1328,20 @@ function computeDsc(
       const deltaPhiAbs = Math.abs(deltaPhiEndo);
       const deltaHeatFlowWPerG = effectiveUnit === 'W/g' ? deltaPhiAbs : null;
       const deltaCpJPerGC = enthalpyAvailable ? deltaPhiAbs * betaFactor : null;
+
+      // Descarta candidatos com |ΔCp| fisicamente incompatível com transição vítrea de polímeros (ex.: ruído ou subida de fusão)
+      if (
+        deltaCpJPerGC !== null &&
+        (Math.abs(deltaCpJPerGC) < 0.05 || Math.abs(deltaCpJPerGC) > 1.8)
+      ) {
+        continue;
+      }
+
+      const overlapsAnyPeak = internalPeaks.some(
+        (item) =>
+          tEndC >= item.peak.tStartC - 2 && tOnsetC <= item.peak.tEndC + 2,
+      );
+      if (overlapsAnyPeak) continue;
 
       glassTransitions.push({
         tOnsetC,
