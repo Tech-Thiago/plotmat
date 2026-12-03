@@ -1,5 +1,5 @@
 export { linearRegression } from './linearRegression.ts';
-export { savitzkyGolay } from './savitzkyGolay.ts';
+export { savitzkyGolay, savitzkyGolayDerivative } from './savitzkyGolay.ts';
 export { trapezoidalIntegral } from './integration.ts';
 export {
   findLineCurveIntersection,
