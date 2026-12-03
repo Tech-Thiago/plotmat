@@ -29,6 +29,10 @@ import {
   ftirMethodology,
   type FtirSamplePreset,
 } from './modules/ftir/index.ts';
+import {
+  thermalMethodology,
+  type ThermalSamplePreset,
+} from './modules/thermal/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import type { UvVisSamplePreset } from './modules/uvvis/index.ts';
 import {
@@ -37,6 +41,7 @@ import {
 } from './modules/xrd/index.ts';
 import { useTheme } from './hooks/useTheme.ts';
 import { useFtirWorkspace } from './hooks/useFtirWorkspace.ts';
+import { useThermalWorkspace } from './hooks/useThermalWorkspace.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
@@ -53,6 +58,16 @@ import {
   type FtirPlotDisplayOptions,
   type FtirPlotSeriesEntry,
 } from './components/ftir/index.ts';
+import {
+  DEFAULT_THERMAL_PLOT_OPTIONS,
+  ThermalEventsTable,
+  ThermalExportPanel,
+  ThermalParamsPanel,
+  ThermalPlotSvg,
+  ThermalResultsCards,
+  type ThermalPlotDisplayOptions,
+  type ThermalPlotSeriesEntry,
+} from './components/thermal/index.ts';
 import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
@@ -109,6 +124,7 @@ import {
 type BottomTabId = 'diagnostics' | 'comparison' | 'export' | 'methodology';
 type XrdBottomTabId = 'peaks' | 'williamson-hall' | 'export' | 'methodology';
 type FtirBottomTabId = 'bands' | 'export' | 'methodology';
+type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
 interface SidebarSectionProps {
   title: string;
@@ -214,6 +230,7 @@ export function App() {
   const svgRef = useRef<SVGSVGElement>(null);
   const xrdSvgRef = useRef<SVGSVGElement>(null);
   const ftirSvgRef = useRef<SVGSVGElement>(null);
+  const thermalSvgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
   const xrdFilePickerRef = useRef<HTMLInputElement>(null);
@@ -247,16 +264,28 @@ export function App() {
     }));
   const [ftirActiveTab, setFtirActiveTab] = useState<FtirBottomTabId>('bands');
 
+  const thermalWorkspace = useThermalWorkspace();
+  const [thermalPlotOptions, setThermalPlotOptions] =
+    useState<ThermalPlotDisplayOptions>(() => ({
+      ...DEFAULT_THERMAL_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_THERMAL_PLOT_OPTIONS.axisLimits },
+    }));
+  const [thermalActiveTab, setThermalActiveTab] =
+    useState<ThermalBottomTabId>('events');
+
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
   const isFtir = selectedTechniqueId === 'ftir';
+  const isThermal = selectedTechniqueId === 'thermal';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
     : isXrd
       ? xrdWorkspace.specimens.length
       : isFtir
         ? ftirWorkspace.specimens.length
-        : specimens.length;
+        : isThermal
+          ? thermalWorkspace.specimens.length
+          : specimens.length;
 
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>({
     strainUnit: 'mm/mm',
@@ -314,6 +343,17 @@ export function App() {
         axisLimits: { ...DEFAULT_FTIR_PLOT_OPTIONS.axisLimits },
       });
       setFtirActiveTab('bands');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isThermal) {
+      thermalWorkspace.clearAllSpecimens();
+      setThermalPlotOptions({
+        ...DEFAULT_THERMAL_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_THERMAL_PLOT_OPTIONS.axisLimits },
+      });
+      setThermalActiveTab('events');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -520,6 +560,65 @@ export function App() {
     }
     return list;
   }, [ftirWorkspace.activeSpecimen]);
+
+  const handleThermalFilesAdded = async (files: File[]) => {
+    const wasEmpty = thermalWorkspace.specimens.length === 0;
+    const added = await thermalWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setThermalPlotOptions((prev) => ({
+        ...prev,
+        title:
+          added.length > 1
+            ? `Análise Térmica (${first.params.mode.toUpperCase()}) — Comparativo`
+            : first.name,
+        axisLimits: { ...DEFAULT_THERMAL_PLOT_OPTIONS.axisLimits },
+      }));
+    }
+  };
+
+  const handleSelectThermalSample = (preset: ThermalSamplePreset) => {
+    const created = thermalWorkspace.loadSamplePreset(preset);
+    setThermalPlotOptions((prev) => ({
+      ...prev,
+      multiSampleMode: 'overlay',
+      title: created.name,
+      axisLimits: { ...DEFAULT_THERMAL_PLOT_OPTIONS.axisLimits },
+    }));
+    setThermalActiveTab('events');
+  };
+
+  const thermalPlotSeries: ThermalPlotSeriesEntry[] = useMemo(
+    () =>
+      thermalWorkspace.specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === thermalWorkspace.activeSpecimen?.id,
+        })),
+    [thermalWorkspace.specimens, thermalWorkspace.activeSpecimen?.id],
+  );
+
+  const combinedThermalWarnings = useMemo<AnalysisWarning[]>(() => {
+    const sp = thermalWorkspace.activeSpecimen;
+    if (!sp) return [];
+    const list: AnalysisWarning[] = [...sp.parsedTable.warnings];
+    if (sp.result) {
+      list.push(...sp.result.warnings);
+    }
+    if (sp.computeError) {
+      list.push({
+        level: 'error',
+        code: 'COMPUTATION_ERROR',
+        message: sp.computeError,
+      });
+    }
+    return list;
+  }, [thermalWorkspace.activeSpecimen]);
 
   const tensileResult = activeSpecimen?.result ?? null;
 
@@ -796,7 +895,174 @@ export function App() {
 
       {/* Conteúdo principal */}
       <main className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
-        {isFtir ? (
+        {isThermal ? (
+          !thermalWorkspace.activeSpecimen ? (
+            <WelcomeLanding
+              techniqueId="thermal"
+              onFilesSelected={(files) => {
+                void handleThermalFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectThermalSample={handleSelectThermalSample}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              {/* Sidebar esquerda Análise Térmica (TGA / DSC) */}
+              <aside>
+                <ThermalParamsPanel
+                  params={thermalWorkspace.activeSpecimen.params}
+                  onChangeParams={(nextParams) => {
+                    const prevMode =
+                      thermalWorkspace.activeSpecimen!.params.mode;
+                    if (nextParams.mode !== prevMode) {
+                      setThermalPlotOptions((prev) => ({
+                        ...prev,
+                        axisLimits: {
+                          ...prev.axisLimits,
+                          yMin: null,
+                          yMax: null,
+                        },
+                      }));
+                    }
+                    thermalWorkspace.updateSpecimenParams(
+                      thermalWorkspace.activeSpecimen!.id,
+                      nextParams,
+                    );
+                  }}
+                  onApplyToAll={
+                    thermalWorkspace.specimens.length >= 2
+                      ? () =>
+                          thermalWorkspace.applyParamsToAll(
+                            thermalWorkspace.activeSpecimen!.id,
+                          )
+                      : undefined
+                  }
+                  specimens={thermalWorkspace.specimens}
+                  activeSpecimen={thermalWorkspace.activeSpecimen}
+                  onSelectSpecimen={(id) =>
+                    thermalWorkspace.setActiveSpecimenId(id)
+                  }
+                  onAddFiles={(files) => {
+                    void handleThermalFilesAdded(files);
+                  }}
+                  onCycleColor={thermalWorkspace.cycleSpecimenColor}
+                  onRenameSpecimen={thermalWorkspace.renameSpecimen}
+                  onToggleVisible={thermalWorkspace.toggleSpecimenVisibility}
+                  onToggleIncludeInStats={
+                    thermalWorkspace.toggleSpecimenIncludeInStats
+                  }
+                  onRemoveSpecimen={thermalWorkspace.removeSpecimen}
+                  onClearAll={handleRequestNewSession}
+                  onRequestNewSession={handleRequestNewSession}
+                  onReplaceSpecimenFile={thermalWorkspace.replaceSpecimenFile}
+                  onChangeParseOptions={
+                    thermalWorkspace.updateSpecimenParseOptions
+                  }
+                  onChangeColumns={thermalWorkspace.updateSpecimenColumns}
+                />
+              </aside>
+
+              {/* Área principal Análise Térmica */}
+              <div className="min-w-0 space-y-3.5">
+                {thermalWorkspace.activeSpecimen.result && (
+                  <ThermalResultsCards
+                    sampleName={thermalWorkspace.activeSpecimen.name}
+                    result={thermalWorkspace.activeSpecimen.result}
+                  />
+                )}
+
+                <ThermalPlotSvg
+                  ref={thermalSvgRef}
+                  mode={thermalWorkspace.mode}
+                  series={thermalPlotSeries}
+                  options={thermalPlotOptions}
+                  onChangeOptions={setThermalPlotOptions}
+                  activeSampleName={thermalWorkspace.activeSpecimen.name}
+                />
+
+                {/* Abas inferiores de Análise Térmica */}
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Análise Térmica"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        {
+                          id: 'events',
+                          label:
+                            thermalWorkspace.mode === 'tga'
+                              ? `Eventos & Diagnóstico (${thermalWorkspace.activeSpecimen.result?.tga?.steps.length ?? 0})`
+                              : `Eventos & Diagnóstico (${(thermalWorkspace.activeSpecimen.result?.dsc?.glassTransitions.length ?? 0) + (thermalWorkspace.activeSpecimen.result?.dsc?.peaks.length ?? 0)})`,
+                        },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = thermalActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setThermalActiveTab(tab.id)}
+                          className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {thermalActiveTab === 'events' && (
+                      <div className="space-y-4">
+                        {thermalWorkspace.activeSpecimen.result && (
+                          <ThermalEventsTable
+                            sampleName={thermalWorkspace.activeSpecimen.name}
+                            result={thermalWorkspace.activeSpecimen.result}
+                          />
+                        )}
+                        <WarningsPanel warnings={combinedThermalWarnings} />
+                      </div>
+                    )}
+
+                    {thermalActiveTab === 'export' &&
+                      (thermalWorkspace.activeSpecimen.result ? (
+                        <ThermalExportPanel
+                          svgRef={thermalSvgRef}
+                          sampleName={thermalWorkspace.activeSpecimen.name}
+                          result={thermalWorkspace.activeSpecimen.result}
+                          title={thermalPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setThermalPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os erros de entrada/parâmetros da amostra
+                          ativa para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {thermalActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={thermalMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isFtir ? (
           !ftirWorkspace.activeSpecimen ? (
             <WelcomeLanding
               techniqueId="ftir"
