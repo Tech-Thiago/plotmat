@@ -1,6 +1,7 @@
 import type { AnyTechniqueModule, TechniqueModule } from '../core/types/index.ts';
 import { tensileModule } from './tensile/index.ts';
 import { uvvisModule } from './uvvis/index.ts';
+import { xrdModule } from './xrd/index.ts';
 
 /**
  * Interface do registro central de técnicas experimentais disponíveis na plataforma.
@@ -57,6 +58,7 @@ export function createTechniqueRegistry(
 export const techniqueRegistry = createTechniqueRegistry([
   tensileModule,
   uvvisModule,
+  xrdModule,
 ]);
 
 /**

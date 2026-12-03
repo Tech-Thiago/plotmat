@@ -27,12 +27,17 @@ import type {
 import { listTechniques } from './modules/registry.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import type { UvVisSamplePreset } from './modules/uvvis/index.ts';
+import {
+  xrdMethodology,
+  type XrdSamplePreset,
+} from './modules/xrd/index.ts';
 import { useTheme } from './hooks/useTheme.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
 } from './hooks/useTensileWorkspace.ts';
 import { useUvVisWorkspace } from './hooks/useUvVisWorkspace.ts';
+import { useXrdWorkspace } from './hooks/useXrdWorkspace.ts';
 import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
@@ -56,6 +61,17 @@ import {
   UvVisResultsPanel,
 } from './components/uvvis/index.ts';
 import {
+  DEFAULT_XRD_PLOT_OPTIONS,
+  XrdExportPanel,
+  XrdParamsPanel,
+  XrdPeaksTable,
+  XrdPlotSvg,
+  XrdResultsCards,
+  XrdWilliamsonHallSvg,
+  type XrdPlotDisplayOptions,
+  type XrdPlotSeriesEntry,
+} from './components/xrd/index.ts';
+import {
   HollomonDiagnosticsSvg,
   MethodologyPanel,
   ReplicatesStatsPanel,
@@ -76,6 +92,7 @@ import {
 } from './components/upload/index.ts';
 
 type BottomTabId = 'diagnostics' | 'comparison' | 'export' | 'methodology';
+type XrdBottomTabId = 'peaks' | 'williamson-hall' | 'export' | 'methodology';
 
 interface SidebarSectionProps {
   title: string;
@@ -179,8 +196,10 @@ export function App() {
   const [standardsModalOpen, setStandardsModalOpen] = useState(false);
 
   const svgRef = useRef<SVGSVGElement>(null);
+  const xrdSvgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
+  const xrdFilePickerRef = useRef<HTMLInputElement>(null);
 
   const workspace = useTensileWorkspace();
   const { specimens, activeSpecimen } = workspace;
@@ -193,10 +212,22 @@ export function App() {
     axisLimits: { ...DEFAULT_UVVIS_PLOT_CONFIG.axisLimits },
   }));
 
+  const xrdWorkspace = useXrdWorkspace();
+  const [xrdPlotOptions, setXrdPlotOptions] = useState<XrdPlotDisplayOptions>(
+    () => ({
+      ...DEFAULT_XRD_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_XRD_PLOT_OPTIONS.axisLimits },
+    }),
+  );
+  const [xrdActiveTab, setXrdActiveTab] = useState<XrdBottomTabId>('peaks');
+
   const isUvVis = selectedTechniqueId === 'uvvis';
+  const isXrd = selectedTechniqueId === 'xrd';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
-    : specimens.length;
+    : isXrd
+      ? xrdWorkspace.specimens.length
+      : specimens.length;
 
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>({
     strainUnit: 'mm/mm',
@@ -232,6 +263,17 @@ export function App() {
         axisLimits: { ...DEFAULT_UVVIS_PLOT_CONFIG.axisLimits },
       });
       setUvVisViewMode('spectrum');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isXrd) {
+      xrdWorkspace.clearAllSpecimens();
+      setXrdPlotOptions({
+        ...DEFAULT_XRD_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_XRD_PLOT_OPTIONS.axisLimits },
+      });
+      setXrdActiveTab('peaks');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -298,6 +340,76 @@ export function App() {
         })),
     [uvvisWorkspace.specimens, uvvisWorkspace.activeSpecimen?.id],
   );
+
+  const handleXrdFilesAdded = async (files: File[]) => {
+    const wasEmpty = xrdWorkspace.specimens.length === 0;
+    const added = await xrdWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setXrdPlotOptions((prev) => ({
+        ...prev,
+        title:
+          added.length > 1
+            ? 'Difração de Raios X — Comparativo'
+            : first.name,
+        axisLimits: { ...DEFAULT_XRD_PLOT_OPTIONS.axisLimits },
+      }));
+    }
+  };
+
+  const handleSelectXrdSample = (preset: XrdSamplePreset) => {
+    const created = xrdWorkspace.loadSamplePreset(preset);
+    setXrdPlotOptions((prev) => ({
+      ...prev,
+      multiSampleMode: 'overlay',
+      title: created.name,
+      axisLimits: { ...DEFAULT_XRD_PLOT_OPTIONS.axisLimits },
+    }));
+    setXrdActiveTab('peaks');
+  };
+
+  const handleSelectXrdBatch = () => {
+    xrdWorkspace.loadDemoBatch();
+    setXrdPlotOptions((prev) => ({
+      ...prev,
+      multiSampleMode: 'stacked',
+      title: 'ZnO — Evolução Térmica (300–700 °C)',
+      axisLimits: { ...DEFAULT_XRD_PLOT_OPTIONS.axisLimits },
+    }));
+    setXrdActiveTab('peaks');
+  };
+
+  const xrdPlotSeries: XrdPlotSeriesEntry[] = useMemo(
+    () =>
+      xrdWorkspace.specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === xrdWorkspace.activeSpecimen?.id,
+        })),
+    [xrdWorkspace.specimens, xrdWorkspace.activeSpecimen?.id],
+  );
+
+  const combinedXrdWarnings = useMemo<AnalysisWarning[]>(() => {
+    const sp = xrdWorkspace.activeSpecimen;
+    if (!sp) return [];
+    const list: AnalysisWarning[] = [...sp.parsedTable.warnings];
+    if (sp.result) {
+      list.push(...sp.result.warnings);
+    }
+    if (sp.computeError) {
+      list.push({
+        level: 'error',
+        code: 'COMPUTATION_ERROR',
+        message: sp.computeError,
+      });
+    }
+    return list;
+  }, [xrdWorkspace.activeSpecimen]);
 
   const tensileResult = activeSpecimen?.result ?? null;
 
@@ -574,7 +686,307 @@ export function App() {
 
       {/* Conteúdo principal */}
       <main className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
-        {isUvVis ? (
+        {isXrd ? (
+          !xrdWorkspace.activeSpecimen ? (
+            <WelcomeLanding
+              techniqueId="xrd"
+              onFilesSelected={(files) => {
+                void handleXrdFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectXrdSample={handleSelectXrdSample}
+              onSelectXrdBatch={handleSelectXrdBatch}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              {/* Sidebar esquerda DRX */}
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={xrdWorkspace.specimens}
+                  activeSpecimenId={xrdWorkspace.activeSpecimen.id}
+                  onSelect={(id) => xrdWorkspace.setActiveSpecimenId(id)}
+                  onAddFiles={(files) => {
+                    void handleXrdFilesAdded(files);
+                  }}
+                  onCycleColor={xrdWorkspace.cycleSpecimenColor}
+                  onRename={xrdWorkspace.renameSpecimen}
+                  onToggleVisible={xrdWorkspace.toggleSpecimenVisibility}
+                  onToggleIncludeInStats={
+                    xrdWorkspace.toggleSpecimenIncludeInStats
+                  }
+                  onRemove={xrdWorkspace.removeSpecimen}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <SidebarSection
+                  title="Arquivo & Mapeamento"
+                  badge={`${xrdWorkspace.activeSpecimen.parsedTable.rowCount}×${xrdWorkspace.activeSpecimen.parsedTable.columns.length}`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-[#1A2234]/70">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {xrdWorkspace.activeSpecimen.parsedTable.fileName}
+                        </div>
+                        <div className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {xrdWorkspace.activeSpecimen.parsedTable.encoding} ·{' '}
+                          {(
+                            xrdWorkspace.activeSpecimen.rawPreview.fileSizeBytes /
+                            1024
+                          )
+                            .toFixed(1)
+                            .replace('.', ',')}{' '}
+                          KB
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => xrdFilePickerRef.current?.click()}
+                          title="Substituir o arquivo desta amostra"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestNewSession}
+                          title="Voltar à tela inicial e exemplos"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          ref={xrdFilePickerRef}
+                          type="file"
+                          accept={SCIENTIFIC_FILE_ACCEPT}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file && xrdWorkspace.activeSpecimen) {
+                              const targetId = xrdWorkspace.activeSpecimen.id;
+                              void readScientificFile(file).then((result) => {
+                                xrdWorkspace.replaceSpecimenFile(
+                                  targetId,
+                                  result.fileName,
+                                  result.text,
+                                  {
+                                    detectedEncoding: result.detectedEncoding,
+                                    fileSizeBytes: result.fileSizeBytes,
+                                    warnings: result.warnings,
+                                  },
+                                );
+                              });
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <RawPreviewDrawer
+                      preview={xrdWorkspace.activeSpecimen.rawPreview}
+                      overrides={xrdWorkspace.activeSpecimen.parseOptions}
+                      onChangeOverrides={(next) =>
+                        xrdWorkspace.updateSpecimenParseOptions(
+                          xrdWorkspace.activeSpecimen!.id,
+                          next,
+                        )
+                      }
+                    />
+
+                    {xrdWorkspace.activeSpecimen.parsedTable.columns.length > 0 && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo X (2θ)
+                          </span>
+                          <select
+                            value={xrdWorkspace.activeSpecimen.xColIndex}
+                            onChange={(e) =>
+                              xrdWorkspace.updateSpecimenColumns(
+                                xrdWorkspace.activeSpecimen!.id,
+                                Number(e.target.value),
+                                xrdWorkspace.activeSpecimen!.yColIndex,
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {xrdWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </label>
+
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo Y (Intensidade)
+                          </span>
+                          <select
+                            value={xrdWorkspace.activeSpecimen.yColIndex}
+                            onChange={(e) =>
+                              xrdWorkspace.updateSpecimenColumns(
+                                xrdWorkspace.activeSpecimen!.id,
+                                xrdWorkspace.activeSpecimen!.xColIndex,
+                                Number(e.target.value),
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {xrdWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </SidebarSection>
+
+                <XrdParamsPanel
+                  params={xrdWorkspace.activeSpecimen.params}
+                  onChangeParams={(nextParams) =>
+                    xrdWorkspace.updateSpecimenParams(
+                      xrdWorkspace.activeSpecimen!.id,
+                      nextParams,
+                    )
+                  }
+                  onApplyToAll={
+                    xrdWorkspace.specimens.length >= 2
+                      ? () =>
+                          xrdWorkspace.applyParamsToAll(
+                            xrdWorkspace.activeSpecimen!.id,
+                          )
+                      : undefined
+                  }
+                />
+              </aside>
+
+              {/* Área principal DRX */}
+              <div className="min-w-0 space-y-3.5">
+                {xrdWorkspace.activeSpecimen.result && (
+                  <XrdResultsCards
+                    sampleName={xrdWorkspace.activeSpecimen.name}
+                    result={xrdWorkspace.activeSpecimen.result}
+                  />
+                )}
+
+                <XrdPlotSvg
+                  ref={xrdSvgRef}
+                  series={xrdPlotSeries}
+                  options={xrdPlotOptions}
+                  onChangeOptions={setXrdPlotOptions}
+                  activeSampleName={xrdWorkspace.activeSpecimen.name}
+                />
+
+                {/* Abas inferiores de DRX */}
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de DRX"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        {
+                          id: 'peaks',
+                          label: `Picos & Diagnóstico (${xrdWorkspace.activeSpecimen.result?.peaks.length ?? 0})`,
+                        },
+                        {
+                          id: 'williamson-hall',
+                          label: 'Williamson-Hall',
+                        },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = xrdActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setXrdActiveTab(tab.id)}
+                          className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {xrdActiveTab === 'peaks' && (
+                      <div className="space-y-4">
+                        {xrdWorkspace.activeSpecimen.result && (
+                          <XrdPeaksTable
+                            sampleName={xrdWorkspace.activeSpecimen.name}
+                            result={xrdWorkspace.activeSpecimen.result}
+                          />
+                        )}
+                        <WarningsPanel warnings={combinedXrdWarnings} />
+                      </div>
+                    )}
+
+                    {xrdActiveTab === 'williamson-hall' &&
+                      (xrdWorkspace.activeSpecimen.result ? (
+                        <XrdWilliamsonHallSvg
+                          williamsonHall={
+                            xrdWorkspace.activeSpecimen.result.williamsonHall
+                          }
+                          isDark={isDark}
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os erros de entrada para visualizar o gráfico de Williamson-Hall.
+                        </p>
+                      ))}
+
+                    {xrdActiveTab === 'export' &&
+                      (xrdWorkspace.activeSpecimen.result ? (
+                        <XrdExportPanel
+                          svgRef={xrdSvgRef}
+                          sampleName={xrdWorkspace.activeSpecimen.name}
+                          result={xrdWorkspace.activeSpecimen.result}
+                          title={xrdPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setXrdPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os erros de entrada/parâmetros da amostra ativa para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {xrdActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={xrdMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isUvVis ? (
           !uvvisWorkspace.activeSpecimen ? (
             <WelcomeLanding
               techniqueId="uvvis"

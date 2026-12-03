@@ -5,6 +5,10 @@ import {
   UVVIS_SAMPLE_PRESETS,
   type UvVisSamplePreset,
 } from '../../modules/uvvis/index.ts';
+import {
+  XRD_SAMPLE_PRESETS,
+  type XrdSamplePreset,
+} from '../../modules/xrd/index.ts';
 import { SAMPLE_DATASETS, type SampleDatasetPreset } from './sampleDatasets.ts';
 
 export interface WelcomeLandingProps {
@@ -13,6 +17,8 @@ export interface WelcomeLandingProps {
   onSelectSample: (preset: SampleDatasetPreset) => void;
   onSelectUvVisSample?: (preset: UvVisSamplePreset) => void;
   onSelectUvVisBatch?: () => void;
+  onSelectXrdSample?: (preset: XrdSamplePreset) => void;
+  onSelectXrdBatch?: () => void;
 }
 
 /**
@@ -24,10 +30,13 @@ export function WelcomeLanding({
   onSelectSample,
   onSelectUvVisSample,
   onSelectUvVisBatch,
+  onSelectXrdSample,
+  onSelectXrdBatch,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const isUvVis = techniqueId === 'uvvis';
+  const isXrd = techniqueId === 'xrd';
 
   const handleFileList = (fileList: FileList | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
@@ -50,12 +59,16 @@ export function WelcomeLanding({
             <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
               {isUvVis
                 ? 'Carregar espectro UV-Vis / Tauc Plot'
-                : 'Carregar ensaio experimental'}
+                : isXrd
+                  ? 'Carregar difratograma de Raios X (DRX)'
+                  : 'Carregar ensaio experimental'}
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               {isUvVis
                 ? 'Importe espectros de absorbância, transmitância (%T) ou refletância difusa (%R) de equipamentos Shimadzu, Cary, PerkinElmer, OceanView ou planilhas.'
-                : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
+                : isXrd
+                  ? 'Importe arquivos .csv, .txt, .xy ou .dat (2θ × Intensidade) de difratômetros Rigaku, Bruker, PANalytical, Shimadzu ou planilhas.'
+                  : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -121,10 +134,89 @@ export function WelcomeLanding({
 
           <div
             className={`grid grid-cols-1 gap-3 ${
-              isUvVis ? 'md:grid-cols-3' : 'md:grid-cols-2'
+              isUvVis || isXrd ? 'md:grid-cols-3' : 'md:grid-cols-2'
             }`}
           >
-            {isUvVis ? (
+            {isXrd ? (
+              <>
+                {XRD_SAMPLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onSelectXrdSample?.(preset)}
+                    className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                          <FileSpreadsheet
+                            className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                            aria-hidden="true"
+                          />
+                          {preset.name}
+                        </span>
+                        <ArrowRight
+                          className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                        {preset.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {preset.badges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                        >
+                          {badge}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() => onSelectXrdBatch?.()}
+                  className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                        <FileSpreadsheet
+                          className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                          aria-hidden="true"
+                        />
+                        Lote comparativo: ZnO (300–700 °C)
+                      </span>
+                      <ArrowRight
+                        className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                      Três difratogramas com evolução de tamanho de cristalito (~15, 28 e 48 nm) para visualização sobreposta ou empilhada.
+                    </p>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {['3 amostras', 'Empilhado / Sobreposto', 'Scherrer + W-H'].map(
+                      (badge) => (
+                        <span
+                          key={badge}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                        >
+                          {badge}
+                        </span>
+                      ),
+                    )}
+                  </div>
+                </button>
+              </>
+            ) : isUvVis ? (
               <>
                 {UVVIS_SAMPLE_PRESETS.map((preset, idx) => {
                   const buttonTitle =
