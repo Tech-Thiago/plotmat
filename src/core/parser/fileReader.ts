@@ -7,7 +7,7 @@ import { isJcampContent } from './jcamp.ts';
  * Lista padrão de extensões científicas aceitas nos seletores de arquivo da interface.
  */
 export const SCIENTIFIC_FILE_ACCEPT =
-  '.csv,.txt,.tsv,.dat,.asc,.xy,.sp,.jdx,.dx,.xlsx,.xls';
+  '.csv,.txt,.tsv,.dat,.dpt,.asc,.xy,.sp,.jdx,.dx,.xlsx,.xls';
 
 /**
  * Formato lógico detectado na leitura inicial de um arquivo de equipamento.

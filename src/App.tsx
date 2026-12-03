@@ -25,6 +25,10 @@ import type {
   ExportMeta,
 } from './core/export/index.ts';
 import { listTechniques } from './modules/registry.ts';
+import {
+  ftirMethodology,
+  type FtirSamplePreset,
+} from './modules/ftir/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import type { UvVisSamplePreset } from './modules/uvvis/index.ts';
 import {
@@ -32,12 +36,23 @@ import {
   type XrdSamplePreset,
 } from './modules/xrd/index.ts';
 import { useTheme } from './hooks/useTheme.ts';
+import { useFtirWorkspace } from './hooks/useFtirWorkspace.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
 } from './hooks/useTensileWorkspace.ts';
 import { useUvVisWorkspace } from './hooks/useUvVisWorkspace.ts';
 import { useXrdWorkspace } from './hooks/useXrdWorkspace.ts';
+import {
+  DEFAULT_FTIR_PLOT_OPTIONS,
+  FtirBandsTable,
+  FtirExportPanel,
+  FtirParamsPanel,
+  FtirPlotSvg,
+  FtirResultsCards,
+  type FtirPlotDisplayOptions,
+  type FtirPlotSeriesEntry,
+} from './components/ftir/index.ts';
 import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
@@ -93,6 +108,7 @@ import {
 
 type BottomTabId = 'diagnostics' | 'comparison' | 'export' | 'methodology';
 type XrdBottomTabId = 'peaks' | 'williamson-hall' | 'export' | 'methodology';
+type FtirBottomTabId = 'bands' | 'export' | 'methodology';
 
 interface SidebarSectionProps {
   title: string;
@@ -197,9 +213,11 @@ export function App() {
 
   const svgRef = useRef<SVGSVGElement>(null);
   const xrdSvgRef = useRef<SVGSVGElement>(null);
+  const ftirSvgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
   const xrdFilePickerRef = useRef<HTMLInputElement>(null);
+  const ftirFilePickerRef = useRef<HTMLInputElement>(null);
 
   const workspace = useTensileWorkspace();
   const { specimens, activeSpecimen } = workspace;
@@ -221,13 +239,24 @@ export function App() {
   );
   const [xrdActiveTab, setXrdActiveTab] = useState<XrdBottomTabId>('peaks');
 
+  const ftirWorkspace = useFtirWorkspace();
+  const [ftirPlotOptions, setFtirPlotOptions] =
+    useState<FtirPlotDisplayOptions>(() => ({
+      ...DEFAULT_FTIR_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_FTIR_PLOT_OPTIONS.axisLimits },
+    }));
+  const [ftirActiveTab, setFtirActiveTab] = useState<FtirBottomTabId>('bands');
+
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
+  const isFtir = selectedTechniqueId === 'ftir';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
     : isXrd
       ? xrdWorkspace.specimens.length
-      : specimens.length;
+      : isFtir
+        ? ftirWorkspace.specimens.length
+        : specimens.length;
 
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>({
     strainUnit: 'mm/mm',
@@ -274,6 +303,17 @@ export function App() {
         axisLimits: { ...DEFAULT_XRD_PLOT_OPTIONS.axisLimits },
       });
       setXrdActiveTab('peaks');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isFtir) {
+      ftirWorkspace.clearAllSpecimens();
+      setFtirPlotOptions({
+        ...DEFAULT_FTIR_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_FTIR_PLOT_OPTIONS.axisLimits },
+      });
+      setFtirActiveTab('bands');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -410,6 +450,76 @@ export function App() {
     }
     return list;
   }, [xrdWorkspace.activeSpecimen]);
+
+  const handleFtirFilesAdded = async (files: File[]) => {
+    const wasEmpty = ftirWorkspace.specimens.length === 0;
+    const added = await ftirWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setFtirPlotOptions((prev) => ({
+        ...prev,
+        title:
+          added.length > 1
+            ? 'Espectroscopia FTIR — Comparativo'
+            : first.name,
+        axisLimits: { ...DEFAULT_FTIR_PLOT_OPTIONS.axisLimits },
+      }));
+    }
+  };
+
+  const handleSelectFtirSample = (preset: FtirSamplePreset) => {
+    const created = ftirWorkspace.loadSamplePreset(preset);
+    setFtirPlotOptions((prev) => ({
+      ...prev,
+      multiSampleMode: 'overlay',
+      title: created.name,
+      axisLimits: { ...DEFAULT_FTIR_PLOT_OPTIONS.axisLimits },
+    }));
+    setFtirActiveTab('bands');
+  };
+
+  const handleSelectFtirBatch = () => {
+    ftirWorkspace.loadDemoBatch();
+    setFtirPlotOptions((prev) => ({
+      ...prev,
+      multiSampleMode: 'stacked',
+      title: 'Polietileno Oxidado — Índice de Carbonila (0–72 h)',
+      axisLimits: { ...DEFAULT_FTIR_PLOT_OPTIONS.axisLimits },
+    }));
+    setFtirActiveTab('bands');
+  };
+
+  const ftirPlotSeries: FtirPlotSeriesEntry[] = useMemo(
+    () =>
+      ftirWorkspace.specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === ftirWorkspace.activeSpecimen?.id,
+        })),
+    [ftirWorkspace.specimens, ftirWorkspace.activeSpecimen?.id],
+  );
+
+  const combinedFtirWarnings = useMemo<AnalysisWarning[]>(() => {
+    const sp = ftirWorkspace.activeSpecimen;
+    if (!sp) return [];
+    const list: AnalysisWarning[] = [...sp.parsedTable.warnings];
+    if (sp.result) {
+      list.push(...sp.result.warnings);
+    }
+    if (sp.computeError) {
+      list.push({
+        level: 'error',
+        code: 'COMPUTATION_ERROR',
+        message: sp.computeError,
+      });
+    }
+    return list;
+  }, [ftirWorkspace.activeSpecimen]);
 
   const tensileResult = activeSpecimen?.result ?? null;
 
@@ -686,7 +796,302 @@ export function App() {
 
       {/* Conteúdo principal */}
       <main className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
-        {isXrd ? (
+        {isFtir ? (
+          !ftirWorkspace.activeSpecimen ? (
+            <WelcomeLanding
+              techniqueId="ftir"
+              onFilesSelected={(files) => {
+                void handleFtirFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectFtirSample={handleSelectFtirSample}
+              onSelectFtirBatch={handleSelectFtirBatch}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              {/* Sidebar esquerda FTIR */}
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={ftirWorkspace.specimens}
+                  activeSpecimenId={ftirWorkspace.activeSpecimen.id}
+                  onSelect={(id) => ftirWorkspace.setActiveSpecimenId(id)}
+                  onAddFiles={(files) => {
+                    void handleFtirFilesAdded(files);
+                  }}
+                  onCycleColor={ftirWorkspace.cycleSpecimenColor}
+                  onRename={ftirWorkspace.renameSpecimen}
+                  onToggleVisible={ftirWorkspace.toggleSpecimenVisibility}
+                  onToggleIncludeInStats={
+                    ftirWorkspace.toggleSpecimenIncludeInStats
+                  }
+                  onRemove={ftirWorkspace.removeSpecimen}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <SidebarSection
+                  title="Arquivo & Mapeamento"
+                  badge={`${ftirWorkspace.activeSpecimen.parsedTable.rowCount}×${ftirWorkspace.activeSpecimen.parsedTable.columns.length}`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-[#1A2234]/70">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {ftirWorkspace.activeSpecimen.parsedTable.fileName}
+                        </div>
+                        <div className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {ftirWorkspace.activeSpecimen.parsedTable.encoding} ·{' '}
+                          {(
+                            ftirWorkspace.activeSpecimen.rawPreview.fileSizeBytes /
+                            1024
+                          )
+                            .toFixed(1)
+                            .replace('.', ',')}{' '}
+                          KB
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => ftirFilePickerRef.current?.click()}
+                          title="Substituir o arquivo desta amostra"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestNewSession}
+                          title="Voltar à tela inicial e exemplos"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          ref={ftirFilePickerRef}
+                          type="file"
+                          accept={SCIENTIFIC_FILE_ACCEPT}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file && ftirWorkspace.activeSpecimen) {
+                              const targetId = ftirWorkspace.activeSpecimen.id;
+                              void readScientificFile(file).then((result) => {
+                                ftirWorkspace.replaceSpecimenFile(
+                                  targetId,
+                                  result.fileName,
+                                  result.text,
+                                  {
+                                    detectedEncoding: result.detectedEncoding,
+                                    fileSizeBytes: result.fileSizeBytes,
+                                    warnings: result.warnings,
+                                  },
+                                );
+                              });
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <RawPreviewDrawer
+                      preview={ftirWorkspace.activeSpecimen.rawPreview}
+                      overrides={ftirWorkspace.activeSpecimen.parseOptions}
+                      onChangeOverrides={(next) =>
+                        ftirWorkspace.updateSpecimenParseOptions(
+                          ftirWorkspace.activeSpecimen!.id,
+                          next,
+                        )
+                      }
+                    />
+
+                    {ftirWorkspace.activeSpecimen.parsedTable.columns.length >
+                      0 && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo X (ν̃ cm⁻¹)
+                          </span>
+                          <select
+                            value={ftirWorkspace.activeSpecimen.xColIndex}
+                            onChange={(e) =>
+                              ftirWorkspace.updateSpecimenColumns(
+                                ftirWorkspace.activeSpecimen!.id,
+                                Number(e.target.value),
+                                ftirWorkspace.activeSpecimen!.yColIndex,
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {ftirWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </label>
+
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo Y (%T / A)
+                          </span>
+                          <select
+                            value={ftirWorkspace.activeSpecimen.yColIndex}
+                            onChange={(e) =>
+                              ftirWorkspace.updateSpecimenColumns(
+                                ftirWorkspace.activeSpecimen!.id,
+                                ftirWorkspace.activeSpecimen!.xColIndex,
+                                Number(e.target.value),
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {ftirWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </SidebarSection>
+
+                <FtirParamsPanel
+                  params={ftirWorkspace.activeSpecimen.params}
+                  onChangeParams={(nextParams) => {
+                    const prevDisplay =
+                      ftirWorkspace.activeSpecimen!.params.displayMode;
+                    if (nextParams.displayMode !== prevDisplay) {
+                      setFtirPlotOptions((prev) => ({
+                        ...prev,
+                        axisLimits: {
+                          ...prev.axisLimits,
+                          yMin: null,
+                          yMax: null,
+                        },
+                      }));
+                    }
+                    ftirWorkspace.updateSpecimenParams(
+                      ftirWorkspace.activeSpecimen!.id,
+                      nextParams,
+                    );
+                  }}
+                  onApplyToAll={
+                    ftirWorkspace.specimens.length >= 2
+                      ? () =>
+                          ftirWorkspace.applyParamsToAll(
+                            ftirWorkspace.activeSpecimen!.id,
+                          )
+                      : undefined
+                  }
+                />
+              </aside>
+
+              {/* Área principal FTIR */}
+              <div className="min-w-0 space-y-3.5">
+                {ftirWorkspace.activeSpecimen.result && (
+                  <FtirResultsCards
+                    sampleName={ftirWorkspace.activeSpecimen.name}
+                    result={ftirWorkspace.activeSpecimen.result}
+                  />
+                )}
+
+                <FtirPlotSvg
+                  ref={ftirSvgRef}
+                  series={ftirPlotSeries}
+                  options={ftirPlotOptions}
+                  onChangeOptions={setFtirPlotOptions}
+                  activeSampleName={ftirWorkspace.activeSpecimen.name}
+                />
+
+                {/* Abas inferiores de FTIR */}
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de FTIR"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        {
+                          id: 'bands',
+                          label: `Bandas & Diagnóstico (${ftirWorkspace.activeSpecimen.result?.bands.length ?? 0})`,
+                        },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = ftirActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setFtirActiveTab(tab.id)}
+                          className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {ftirActiveTab === 'bands' && (
+                      <div className="space-y-4">
+                        {ftirWorkspace.activeSpecimen.result && (
+                          <FtirBandsTable
+                            sampleName={ftirWorkspace.activeSpecimen.name}
+                            result={ftirWorkspace.activeSpecimen.result}
+                          />
+                        )}
+                        <WarningsPanel warnings={combinedFtirWarnings} />
+                      </div>
+                    )}
+
+                    {ftirActiveTab === 'export' &&
+                      (ftirWorkspace.activeSpecimen.result ? (
+                        <FtirExportPanel
+                          svgRef={ftirSvgRef}
+                          sampleName={ftirWorkspace.activeSpecimen.name}
+                          result={ftirWorkspace.activeSpecimen.result}
+                          title={ftirPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setFtirPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os erros de entrada/parâmetros da amostra ativa para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {ftirActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={ftirMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isXrd ? (
           !xrdWorkspace.activeSpecimen ? (
             <WelcomeLanding
               techniqueId="xrd"

@@ -2,6 +2,10 @@ import { ArrowRight, FileSpreadsheet, ShieldCheck, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { SCIENTIFIC_FILE_ACCEPT } from '../../core/parser/index.ts';
 import {
+  FTIR_SAMPLE_PRESETS,
+  type FtirSamplePreset,
+} from '../../modules/ftir/index.ts';
+import {
   UVVIS_SAMPLE_PRESETS,
   type UvVisSamplePreset,
 } from '../../modules/uvvis/index.ts';
@@ -19,6 +23,8 @@ export interface WelcomeLandingProps {
   onSelectUvVisBatch?: () => void;
   onSelectXrdSample?: (preset: XrdSamplePreset) => void;
   onSelectXrdBatch?: () => void;
+  onSelectFtirSample?: (preset: FtirSamplePreset) => void;
+  onSelectFtirBatch?: () => void;
 }
 
 /**
@@ -32,11 +38,14 @@ export function WelcomeLanding({
   onSelectUvVisBatch,
   onSelectXrdSample,
   onSelectXrdBatch,
+  onSelectFtirSample,
+  onSelectFtirBatch,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const isUvVis = techniqueId === 'uvvis';
   const isXrd = techniqueId === 'xrd';
+  const isFtir = techniqueId === 'ftir';
 
   const handleFileList = (fileList: FileList | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
@@ -61,14 +70,18 @@ export function WelcomeLanding({
                 ? 'Carregar espectro UV-Vis / Tauc Plot'
                 : isXrd
                   ? 'Carregar difratograma de Raios X (DRX)'
-                  : 'Carregar ensaio experimental'}
+                  : isFtir
+                    ? 'Carregar espectro no Infravermelho (FTIR)'
+                    : 'Carregar ensaio experimental'}
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               {isUvVis
                 ? 'Importe espectros de absorbância, transmitância (%T) ou refletância difusa (%R) de equipamentos Shimadzu, Cary, PerkinElmer, OceanView ou planilhas.'
                 : isXrd
                   ? 'Importe arquivos .csv, .txt, .xy ou .dat (2θ × Intensidade) de difratômetros Rigaku, Bruker, PANalytical, Shimadzu ou planilhas.'
-                  : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
+                  : isFtir
+                    ? 'Importe espectros em %T ou Absorbância (.csv, .txt, .dpt, .xy, .dat, .jdx) de espectrômetros Bruker OPUS, PerkinElmer, Shimadzu, Thermo Nicolet ou planilhas.'
+                    : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -134,10 +147,89 @@ export function WelcomeLanding({
 
           <div
             className={`grid grid-cols-1 gap-3 ${
-              isUvVis || isXrd ? 'md:grid-cols-3' : 'md:grid-cols-2'
+              isUvVis || isXrd || isFtir ? 'md:grid-cols-3' : 'md:grid-cols-2'
             }`}
           >
-            {isXrd ? (
+            {isFtir ? (
+              <>
+                {FTIR_SAMPLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onSelectFtirSample?.(preset)}
+                    className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                          <FileSpreadsheet
+                            className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                            aria-hidden="true"
+                          />
+                          {preset.name}
+                        </span>
+                        <ArrowRight
+                          className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                        {preset.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {preset.badges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                        >
+                          {badge}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() => onSelectFtirBatch?.()}
+                  className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                        <FileSpreadsheet
+                          className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                          aria-hidden="true"
+                        />
+                        Lote comparativo: Envelhecimento PE (0–72 h)
+                      </span>
+                      <ArrowRight
+                        className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                      Três espectros de polietileno oxidado (0, 24 e 72 h) com evolução do pico C=O (1715 cm⁻¹) e cálculo do Índice de Carbonila.
+                    </p>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {['3 amostras', 'Empilhado / Sobreposto', 'Índice de Carbonila'].map(
+                      (badge) => (
+                        <span
+                          key={badge}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                        >
+                          {badge}
+                        </span>
+                      ),
+                    )}
+                  </div>
+                </button>
+              </>
+            ) : isXrd ? (
               <>
                 {XRD_SAMPLE_PRESETS.map((preset) => (
                   <button

@@ -1,4 +1,5 @@
 import type { AnyTechniqueModule, TechniqueModule } from '../core/types/index.ts';
+import { ftirModule } from './ftir/index.ts';
 import { tensileModule } from './tensile/index.ts';
 import { uvvisModule } from './uvvis/index.ts';
 import { xrdModule } from './xrd/index.ts';
@@ -59,6 +60,7 @@ export const techniqueRegistry = createTechniqueRegistry([
   tensileModule,
   uvvisModule,
   xrdModule,
+  ftirModule,
 ]);
 
 /**
