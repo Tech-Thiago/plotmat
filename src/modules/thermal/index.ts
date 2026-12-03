@@ -2,6 +2,10 @@ import type { TechniqueModule } from '../../core/types/index.ts';
 import { computeThermal } from './compute.ts';
 import { THERMAL_METHODOLOGY, thermalMethodology } from './methodology.ts';
 import {
+  THERMAL_SAMPLE_PRESETS,
+  type ThermalSamplePreset,
+} from './sampleData.ts';
+import {
   defaultThermalParams,
   type DscAnalysis,
   type DscCrystallinity,
@@ -55,6 +59,7 @@ export {
   computeThermal,
   defaultThermalParams,
   THERMAL_METHODOLOGY,
+  THERMAL_SAMPLE_PRESETS,
   thermalMethodology,
   type DscAnalysis,
   type DscCrystallinity,
@@ -73,6 +78,7 @@ export {
   type ThermalMode,
   type ThermalParams,
   type ThermalResult,
+  type ThermalSamplePreset,
   type ThermalSmoothingParams,
   type ThermalTemperatureUnit,
 };
