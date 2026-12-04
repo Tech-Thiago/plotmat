@@ -1,48 +1,85 @@
-# PlotMat — Plotter & Fitting para Engenharia de Materiais
+<div align="center">
 
-**PlotMat** é uma aplicação web científica **100% client-side** para plotagem de curvas experimentais, ajuste numérico e caracterização de materiais. Construída com React 19, TypeScript, Vite, Tailwind CSS, `d3-scale`, KaTeX, `jsPDF` e `svg2pdf.js`, a aplicação é preparada para versionamento no GitHub e publicação puramente estática no Firebase Hosting (sem backend, Firestore ou autenticação).
+# 📊 PlotMat
 
-## Princípios
+**Plotter & Fitting para Engenharia de Materiais**
 
-- **Processamento 100% local no navegador**: leitura de arquivos, parsing, tratamento numérico, gráficos e exportações são executados integralmente na máquina do usuário, garantindo privacidade para dados experimentais inéditos.
-- **Rigor matemático explícito**: regressão linear por mínimos quadrados ordinários (OLS) com $R^2$, RMSE, erro padrão da inclinação e gráfico de resíduos; filtro opcional de Savitzky-Golay preservando a série bruta original; integração numérica pela regra dos trapézios; documentação explícita de fórmulas, unidades, premissas e limitações normativas.
-- **Exportação limpa**: figuras em SVG vetorial, PNG (300/600 DPI) e PDF vetorial; dados tratados e tabela-resumo em CSV (`pt-BR` com BOM, `;` e vírgula decimal, ou `en-US` com `,` e ponto decimal); relatório completo em JSON estruturado com metadados do **PlotMat**.
+[![Versão](docs/badges/badge-versao.svg)](https://github.com/Tech-Thiago/plotmat/releases)
+[![Status](docs/badges/badge-status.svg)](https://plotmat.web.app/)
+[![Plataforma](docs/badges/badge-plataforma.svg)](https://plotmat.web.app/)
+[![Licença](docs/badges/badge-licenca.svg)](#-licença)
 
-## Módulo Disponível (v1.0) e Arquitetura Modular
+</div>
 
-### Ensaio de Tração Uniaxial (`src/modules/tensile`)
+---
 
-- **Normas de referência**: **ASTM E8/E8M** (materiais metálicos), **ASTM D638** (plásticos, incluindo compensação de *toe region* — Annex A1), **ISO 6892-1** e **ISO 527**.
-- **Entradas e unidades**: suporta séries em tensão–deformação ou força–deslocamento (seção retangular, circular ou área direta), com conversão automática entre `N`, `kN`, `kgf`, `mm`, `cm`, `MPa`, `GPa`, `%` e `mm/mm`.
-- **Parser tolerante a saídas de laboratório**: compatível com arquivos de máquinas universais EMIC, Instron e Shimadzu, com detecção de encoding UTF-8/BOM e fallback automático para Windows-1252, delimitadores (`;`, `,`, TAB e espaços), separador decimal `,` ou `.` e notação científica.
-- **Propriedades calculadas**: módulo de elasticidade ($E$), limite de escoamento convencional por offset 0,2% ($\sigma_y$, com detecção de comportamento frágil), limite de resistência à tração ($\sigma_{\text{UTS}}$), deformação uniforme, deformação e tensão na ruptura e módulo de tenacidade ($U_T$).
+## 📖 O que é
 
-### Arquitetura Modular
+O **PlotMat** é uma aplicação web para plotar curvas experimentais, fazer ajuste numérico e caracterizar materiais, sem precisar instalar nada. Você sobe o arquivo que saiu direto da máquina de ensaio (EMIC, Instron, Shimadzu ou um CSV qualquer) e o PlotMat já reconhece o formato, trata os dados e devolve o gráfico, as propriedades mecânicas calculadas e os arquivos prontos para o relatório.
 
-- `src/core/`: núcleo compartilhado desacoplado de técnica específica (`parser`, `math`, `units`, `export`, `types`).
-- `src/modules/registry.ts`: registro central baseado no contrato genérico `TechniqueModule<TInput, TParams, TResult>`, preparado para incorporar novas técnicas experimentais como **UV-Vis**, **DRX**, **FTIR** e **TGA** sem acoplar à camada de interface.
+> [!TIP]
+> Todo o processamento acontece **no seu navegador**: os dados do ensaio nunca saem da sua máquina nem passam por um servidor.
 
-## Comandos Principais
+🔗 **Acesse em [plotmat.web.app](https://plotmat.web.app/)**
 
-| Comando | Descrição |
-| --- | --- |
-| `npm install` | Instala as dependências do projeto |
-| `npm run dev` | Inicia o servidor de desenvolvimento Vite |
-| `npm test` | Executa a suíte completa de testes e validação numérica no Vitest |
-| `npm run build` | Executa a verificação de tipos (`tsc -b`) e gera o bundle estático em `dist/` |
+---
 
-Para publicar a build estática no Firebase Hosting após `npm run build`, execute `firebase deploy --only hosting` (servindo `dist/` conforme `firebase.json`).
+## ✨ Funcionalidades
 
-## Validação Numérica Automatizada (Vitest)
+| | |
+|---|---|
+| 📈 **Plotagem e ajuste** | Regressão linear (OLS) com $R^2$, RMSE, erro padrão da inclinação e gráfico de resíduos |
+| 🧪 **Ensaio de tração uniaxial** | Conforme **ASTM E8/E8M**, **ASTM D638**, **ISO 6892-1** e **ISO 527** |
+| 📂 **Parser tolerante** | Lê saídas de EMIC, Instron e Shimadzu, com detecção automática de encoding, delimitador e separador decimal |
+| 📐 **Propriedades calculadas** | Módulo de elasticidade, limite de escoamento (offset 0,2%), limite de resistência, deformações e módulo de tenacidade |
+| 🧹 **Suavização opcional** | Filtro de Savitzky-Golay preservando a curva bruta original |
+| 📤 **Exportação completa** | SVG, PNG (300/600 DPI), PDF vetorial, CSV (`pt-BR` ou `en-US`) e relatório em JSON |
 
-- **`src/modules/tensile/tensile.test.ts`**:
-  - **Curva elasto-plástica bilinear sintética**: recuperação da solução analítica exata com erro relativo $< 10^{-6}$ para $E$, $\sigma_y$, $\sigma_{\text{UTS}}$ e $U_T$.
-  - **Curva de Ramberg-Osgood**: estimativa automática do trecho elástico e recuperação de $\sigma_y = 350\text{ MPa}$ e $E = 200\text{ GPa}$ com erro relativo $< 0{,}1\%$.
-  - **Correção de *toe region* (ASTM D638)**: compensação de região parabólica inicial, alinhamento da origem ($|b| < 10^{-6}$) e recuperação dos parâmetros mecânicos.
-  - **Material frágil**: retorno de `yieldStrengthMPa = null`, `yieldStrain = null` e aviso `YIELD_OFFSET_NOT_FOUND`.
-  - **Suavização Savitzky-Golay e conversões**: preservação da `rawSeries` com redução $> 50\%$ do RMSE elástico; conversões `kN + mm` (seção retangular), `kgf + cm` (seção circular) e validação de dimensões não positivas.
-- **Suítes complementares de núcleo**:
-  - `src/core/math/math.test.ts`: regressão linear OLS, preservação exata de polinômios cúbicos no filtro Savitzky-Golay, integração trapezoidal e interseção reta–curva.
-  - `src/core/parser/parser.test.ts`: UTF-8/BOM, fallback Windows-1252, fixtures realistas (EMIC, Instron, Shimadzu, CSV `pt-BR` com aspas e arquivo sem cabeçalho), notação científica e casos de borda.
-  - `src/core/export/export.test.ts`: dimensões em pixels (300/600 DPI), CSV (`pt-BR` e `en-US`) e JSON estruturado com metadados `PlotMat`.
-  - `src/core/types/sanity.test.ts`: contratos TypeScript, registro da técnica `tensile`, registro isolado de novas técnicas e integração com `d3-scale`.
+---
+
+## 🚀 Como usar
+
+```
+1. Acesse plotmat.web.app
+2. Envie o arquivo do ensaio (ou cole os dados manualmente)
+3. Confira as unidades e a geometria do corpo de prova detectadas
+4. Veja o gráfico, os parâmetros calculados e os resíduos do ajuste
+5. Exporte a figura e os dados no formato que precisar
+```
+
+<details>
+<summary>🧭 Quer adicionar uma nova técnica experimental?</summary>
+<br>
+
+O PlotMat é construído em módulos independentes (`src/modules/`), registrados em um contrato genérico (`TechniqueModule`). O ensaio de tração é o primeiro módulo disponível; a arquitetura já está preparada para incorporar UV-Vis, DRX, FTIR e TGA.
+</details>
+
+---
+
+## 🛠️ Tecnologia
+
+Construído em **React 19**, **TypeScript** e **Vite**, com `d3-scale` para os gráficos, `KaTeX` para a notação matemática, `jsPDF` e `svg2pdf.js` para exportação vetorial. Aplicação **100% client-side**, hospedada no **Firebase Hosting** — sem backend, sem banco de dados e sem autenticação.
+
+Suíte de validação numérica automatizada com **Vitest**, cobrindo o motor de cálculo, o parser e as rotinas de exportação.
+
+---
+
+## 🤝 Contribuindo
+
+Sugestões, relatos de bugs e pull requests são bem-vindos! Abra uma [issue](https://github.com/Tech-Thiago/plotmat/issues) contando o que encontrou ou o que gostaria de ver.
+
+## 📄 Licença
+
+Este projeto está sob uma licença de uso pessoal. Veja o arquivo [LICENSE.md](LICENSE.md) para os termos completos.
+
+---
+
+<div align="center">
+
+<br>
+
+**Feito por [Tech-Thiago](https://github.com/Tech-Thiago)**
+
+Se este projeto te ajudou, deixe uma ⭐
+
+</div>
