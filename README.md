@@ -1,8 +1,6 @@
 <div align="center">
 
-# 📊 PlotMat
-
-**Plotter & Fitting para Engenharia de Materiais**
+<img src="docs/banner.png" alt="PlotMat — Plotter & Fitting para Engenharia de Materiais" width="100%">
 
 [![Versão](docs/badges/badge-versao.svg)](https://github.com/Tech-Thiago/plotmat/releases)
 [![Status](docs/badges/badge-status.svg)](https://plotmat.web.app/)
@@ -21,6 +19,12 @@ O **PlotMat** é uma aplicação web para plotar curvas experimentais, fazer aju
 > Todo o processamento acontece **no seu navegador**: os dados do ensaio nunca saem da sua máquina nem passam por um servidor.
 
 🔗 **Acesse em [plotmat.web.app](https://plotmat.web.app/)**
+
+<br>
+
+<img src="docs/screenshot.png" alt="Tela de carregamento de ensaio experimental no PlotMat" width="100%">
+
+</div>
 
 ---
 
