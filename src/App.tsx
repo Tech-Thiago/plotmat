@@ -30,6 +30,10 @@ import {
   type FtirSamplePreset,
 } from './modules/ftir/index.ts';
 import {
+  ramanMethodology,
+  type RamanSamplePreset,
+} from './modules/raman/index.ts';
+import {
   thermalMethodology,
   type ThermalSamplePreset,
 } from './modules/thermal/index.ts';
@@ -41,6 +45,7 @@ import {
 } from './modules/xrd/index.ts';
 import { useTheme } from './hooks/useTheme.ts';
 import { useFtirWorkspace } from './hooks/useFtirWorkspace.ts';
+import { useRamanWorkspace } from './hooks/useRamanWorkspace.ts';
 import { useThermalWorkspace } from './hooks/useThermalWorkspace.ts';
 import {
   useTensileWorkspace,
@@ -58,6 +63,16 @@ import {
   type FtirPlotDisplayOptions,
   type FtirPlotSeriesEntry,
 } from './components/ftir/index.ts';
+import {
+  DEFAULT_RAMAN_PLOT_OPTIONS,
+  RamanExportPanel,
+  RamanParamsPanel,
+  RamanPeaksTable,
+  RamanPlotSvg,
+  RamanResultsCards,
+  type RamanPlotDisplayOptions,
+  type RamanPlotSeriesEntry,
+} from './components/raman/index.ts';
 import {
   DEFAULT_THERMAL_PLOT_OPTIONS,
   ThermalEventsTable,
@@ -124,6 +139,7 @@ import {
 type BottomTabId = 'diagnostics' | 'comparison' | 'export' | 'methodology';
 type XrdBottomTabId = 'peaks' | 'williamson-hall' | 'export' | 'methodology';
 type FtirBottomTabId = 'bands' | 'export' | 'methodology';
+type RamanBottomTabId = 'peaks' | 'export' | 'methodology';
 type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
 interface SidebarSectionProps {
@@ -230,11 +246,13 @@ export function App() {
   const svgRef = useRef<SVGSVGElement>(null);
   const xrdSvgRef = useRef<SVGSVGElement>(null);
   const ftirSvgRef = useRef<SVGSVGElement>(null);
+  const ramanSvgRef = useRef<SVGSVGElement>(null);
   const thermalSvgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
   const xrdFilePickerRef = useRef<HTMLInputElement>(null);
   const ftirFilePickerRef = useRef<HTMLInputElement>(null);
+  const ramanFilePickerRef = useRef<HTMLInputElement>(null);
 
   const workspace = useTensileWorkspace();
   const { specimens, activeSpecimen } = workspace;
@@ -264,6 +282,15 @@ export function App() {
     }));
   const [ftirActiveTab, setFtirActiveTab] = useState<FtirBottomTabId>('bands');
 
+  const ramanWorkspace = useRamanWorkspace();
+  const [ramanPlotOptions, setRamanPlotOptions] =
+    useState<RamanPlotDisplayOptions>(() => ({
+      ...DEFAULT_RAMAN_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_RAMAN_PLOT_OPTIONS.axisLimits },
+    }));
+  const [ramanActiveTab, setRamanActiveTab] =
+    useState<RamanBottomTabId>('peaks');
+
   const thermalWorkspace = useThermalWorkspace();
   const [thermalPlotOptions, setThermalPlotOptions] =
     useState<ThermalPlotDisplayOptions>(() => ({
@@ -276,6 +303,7 @@ export function App() {
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
   const isFtir = selectedTechniqueId === 'ftir';
+  const isRaman = selectedTechniqueId === 'raman';
   const isThermal = selectedTechniqueId === 'thermal';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
@@ -283,9 +311,11 @@ export function App() {
       ? xrdWorkspace.specimens.length
       : isFtir
         ? ftirWorkspace.specimens.length
-        : isThermal
-          ? thermalWorkspace.specimens.length
-          : specimens.length;
+        : isRaman
+          ? ramanWorkspace.specimens.length
+          : isThermal
+            ? thermalWorkspace.specimens.length
+            : specimens.length;
 
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>({
     strainUnit: 'mm/mm',
@@ -343,6 +373,17 @@ export function App() {
         axisLimits: { ...DEFAULT_FTIR_PLOT_OPTIONS.axisLimits },
       });
       setFtirActiveTab('bands');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isRaman) {
+      ramanWorkspace.clearAllSpecimens();
+      setRamanPlotOptions({
+        ...DEFAULT_RAMAN_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_RAMAN_PLOT_OPTIONS.axisLimits },
+      });
+      setRamanActiveTab('peaks');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -560,6 +601,76 @@ export function App() {
     }
     return list;
   }, [ftirWorkspace.activeSpecimen]);
+
+  const handleRamanFilesAdded = async (files: File[]) => {
+    const wasEmpty = ramanWorkspace.specimens.length === 0;
+    const added = await ramanWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setRamanPlotOptions((prev) => ({
+        ...prev,
+        title:
+          added.length > 1
+            ? 'Espectroscopia Raman — Comparativo'
+            : first.name,
+        axisLimits: { ...DEFAULT_RAMAN_PLOT_OPTIONS.axisLimits },
+      }));
+    }
+  };
+
+  const handleSelectRamanSample = (preset: RamanSamplePreset) => {
+    const created = ramanWorkspace.loadSamplePreset(preset);
+    setRamanPlotOptions((prev) => ({
+      ...prev,
+      multiSampleMode: 'overlay',
+      title: created.name,
+      axisLimits: { ...DEFAULT_RAMAN_PLOT_OPTIONS.axisLimits },
+    }));
+    setRamanActiveTab('peaks');
+  };
+
+  const handleSelectRamanBatch = () => {
+    ramanWorkspace.loadDemoBatch();
+    setRamanPlotOptions((prev) => ({
+      ...prev,
+      multiSampleMode: 'stacked',
+      title: 'Materiais Carbonosos — Grafeno, rGO e GO',
+      axisLimits: { ...DEFAULT_RAMAN_PLOT_OPTIONS.axisLimits },
+    }));
+    setRamanActiveTab('peaks');
+  };
+
+  const ramanPlotSeries: RamanPlotSeriesEntry[] = useMemo(
+    () =>
+      ramanWorkspace.specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === ramanWorkspace.activeSpecimen?.id,
+        })),
+    [ramanWorkspace.specimens, ramanWorkspace.activeSpecimen?.id],
+  );
+
+  const combinedRamanWarnings = useMemo<AnalysisWarning[]>(() => {
+    const sp = ramanWorkspace.activeSpecimen;
+    if (!sp) return [];
+    const list: AnalysisWarning[] = [...sp.parsedTable.warnings];
+    if (sp.result) {
+      list.push(...sp.result.warnings);
+    }
+    if (sp.computeError) {
+      list.push({
+        level: 'error',
+        code: 'COMPUTATION_ERROR',
+        message: sp.computeError,
+      });
+    }
+    return list;
+  }, [ramanWorkspace.activeSpecimen]);
 
   const handleThermalFilesAdded = async (files: File[]) => {
     const wasEmpty = thermalWorkspace.specimens.length === 0;
@@ -895,7 +1006,306 @@ export function App() {
 
       {/* Conteúdo principal */}
       <main className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
-        {isThermal ? (
+        {isRaman ? (
+          !ramanWorkspace.activeSpecimen ? (
+            <WelcomeLanding
+              techniqueId="raman"
+              onFilesSelected={(files) => {
+                void handleRamanFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectRamanSample={handleSelectRamanSample}
+              onSelectRamanBatch={handleSelectRamanBatch}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              {/* Sidebar esquerda Raman */}
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={ramanWorkspace.specimens}
+                  activeSpecimenId={ramanWorkspace.activeSpecimen.id}
+                  onSelect={(id) => ramanWorkspace.setActiveSpecimenId(id)}
+                  onAddFiles={(files) => {
+                    void handleRamanFilesAdded(files);
+                  }}
+                  onCycleColor={ramanWorkspace.cycleSpecimenColor}
+                  onRename={ramanWorkspace.renameSpecimen}
+                  onToggleVisible={ramanWorkspace.toggleSpecimenVisibility}
+                  onToggleIncludeInStats={
+                    ramanWorkspace.toggleSpecimenIncludeInStats
+                  }
+                  onRemove={ramanWorkspace.removeSpecimen}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <SidebarSection
+                  title="Arquivo & Mapeamento"
+                  badge={`${ramanWorkspace.activeSpecimen.parsedTable.rowCount}×${ramanWorkspace.activeSpecimen.parsedTable.columns.length}`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-[#1A2234]/70">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {ramanWorkspace.activeSpecimen.parsedTable.fileName}
+                        </div>
+                        <div className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {ramanWorkspace.activeSpecimen.parsedTable.encoding} ·{' '}
+                          {(
+                            ramanWorkspace.activeSpecimen.rawPreview
+                              .fileSizeBytes / 1024
+                          )
+                            .toFixed(1)
+                            .replace('.', ',')}{' '}
+                          KB
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => ramanFilePickerRef.current?.click()}
+                          title="Substituir o arquivo desta amostra"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestNewSession}
+                          title="Voltar à tela inicial e exemplos"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          ref={ramanFilePickerRef}
+                          type="file"
+                          accept={SCIENTIFIC_FILE_ACCEPT}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file && ramanWorkspace.activeSpecimen) {
+                              const targetId = ramanWorkspace.activeSpecimen.id;
+                              void readScientificFile(file).then((result) => {
+                                ramanWorkspace.replaceSpecimenFile(
+                                  targetId,
+                                  result.fileName,
+                                  result.text,
+                                  {
+                                    detectedEncoding: result.detectedEncoding,
+                                    fileSizeBytes: result.fileSizeBytes,
+                                    warnings: result.warnings,
+                                  },
+                                );
+                              });
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <RawPreviewDrawer
+                      preview={ramanWorkspace.activeSpecimen.rawPreview}
+                      overrides={ramanWorkspace.activeSpecimen.parseOptions}
+                      onChangeOverrides={(next) =>
+                        ramanWorkspace.updateSpecimenParseOptions(
+                          ramanWorkspace.activeSpecimen!.id,
+                          next,
+                        )
+                      }
+                    />
+
+                    {ramanWorkspace.activeSpecimen.parsedTable.columns.length >
+                      0 && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo X (Δν̃ cm⁻¹)
+                          </span>
+                          <select
+                            value={ramanWorkspace.activeSpecimen.xColIndex}
+                            onChange={(e) =>
+                              ramanWorkspace.updateSpecimenColumns(
+                                ramanWorkspace.activeSpecimen!.id,
+                                Number(e.target.value),
+                                ramanWorkspace.activeSpecimen!.yColIndex,
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {ramanWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </label>
+
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo Y (Intensidade)
+                          </span>
+                          <select
+                            value={ramanWorkspace.activeSpecimen.yColIndex}
+                            onChange={(e) =>
+                              ramanWorkspace.updateSpecimenColumns(
+                                ramanWorkspace.activeSpecimen!.id,
+                                ramanWorkspace.activeSpecimen!.xColIndex,
+                                Number(e.target.value),
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {ramanWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </SidebarSection>
+
+                <RamanParamsPanel
+                  params={ramanWorkspace.activeSpecimen.params}
+                  detectedPeaks={
+                    ramanWorkspace.activeSpecimen.result?.peaks ?? []
+                  }
+                  onChangeParams={(nextParams) => {
+                    const prevNorm =
+                      ramanWorkspace.activeSpecimen!.params.normalization;
+                    if (nextParams.normalization !== prevNorm) {
+                      setRamanPlotOptions((prev) => ({
+                        ...prev,
+                        axisLimits: {
+                          ...prev.axisLimits,
+                          yMin: null,
+                          yMax: null,
+                        },
+                      }));
+                    }
+                    ramanWorkspace.updateSpecimenParams(
+                      ramanWorkspace.activeSpecimen!.id,
+                      nextParams,
+                    );
+                  }}
+                  onApplyToAll={
+                    ramanWorkspace.specimens.length >= 2
+                      ? () =>
+                          ramanWorkspace.applyParamsToAll(
+                            ramanWorkspace.activeSpecimen!.id,
+                          )
+                      : undefined
+                  }
+                />
+              </aside>
+
+              {/* Área principal Raman */}
+              <div className="min-w-0 space-y-3.5">
+                {ramanWorkspace.activeSpecimen.result && (
+                  <RamanResultsCards
+                    sampleName={ramanWorkspace.activeSpecimen.name}
+                    result={ramanWorkspace.activeSpecimen.result}
+                  />
+                )}
+
+                <RamanPlotSvg
+                  ref={ramanSvgRef}
+                  series={ramanPlotSeries}
+                  options={ramanPlotOptions}
+                  onChangeOptions={setRamanPlotOptions}
+                  activeSampleName={ramanWorkspace.activeSpecimen.name}
+                />
+
+                {/* Abas inferiores de Raman */}
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Espectroscopia Raman"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        {
+                          id: 'peaks',
+                          label: `Picos & Diagnóstico (${ramanWorkspace.activeSpecimen.result?.peaks.length ?? 0})`,
+                        },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = ramanActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setRamanActiveTab(tab.id)}
+                          className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {ramanActiveTab === 'peaks' && (
+                      <div className="space-y-4">
+                        {ramanWorkspace.activeSpecimen.result && (
+                          <RamanPeaksTable
+                            sampleName={ramanWorkspace.activeSpecimen.name}
+                            result={ramanWorkspace.activeSpecimen.result}
+                          />
+                        )}
+                        <WarningsPanel warnings={combinedRamanWarnings} />
+                      </div>
+                    )}
+
+                    {ramanActiveTab === 'export' &&
+                      (ramanWorkspace.activeSpecimen.result ? (
+                        <RamanExportPanel
+                          svgRef={ramanSvgRef}
+                          sampleName={ramanWorkspace.activeSpecimen.name}
+                          result={ramanWorkspace.activeSpecimen.result}
+                          title={ramanPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setRamanPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os erros de entrada/parâmetros da amostra ativa
+                          para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {ramanActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={ramanMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isThermal ? (
           !thermalWorkspace.activeSpecimen ? (
             <WelcomeLanding
               techniqueId="thermal"
