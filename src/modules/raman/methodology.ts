@@ -5,9 +5,9 @@ import type { MethodologyDoc } from '../../core/types/index.ts';
  */
 export const RAMAN_METHODOLOGY: MethodologyDoc = {
   title:
-    'Espectroscopia Raman — Remoção de Fluorescência (AsLS / Polinomial), Detecção de Picos, FWHM, Razão I_D/I_G e L_a (Cançado)',
+    'Espectroscopia Raman — Remoção de Fluorescência (AsLS / Polinomial), Deconvolução Multi-Pico, Calibração, Normalização Avançada e Métricas de Carbono',
   summary:
-    'Processamento quantitativo de espectros de espalhamento inelástico Raman (deslocamento Raman Δν̃ em cm⁻¹ vs. intensidade em u.a. ou contagens): sanitização e ordenação crescente em cm⁻¹, suavização opcional via filtro de Savitzky-Golay, remoção do fundo contínuo de fluorescência por linha de base linear (extremos), polinomial por pontos âncora iterativos ou Mínimos Quadrados Assimétricos (AsLS — Eilers & Boelens), truncamento opcional de resíduos negativos em zero, normalização opcional por intensidade máxima ou área total (regra dos trapézios), detecção automática de máximos locais com refinamento parabólico, proeminência limitada a 100%, largura à meia altura (FWHM), área aproximada, cálculo de razão entre dois picos selecionados (intensidade I₁/I₂ e área A₁/A₂), estimativa do tamanho de cristalito no plano L_a pela equação de Cançado (2006) e sugestão preliminar de atribuições vibracionais.',
+    'Processamento quantitativo completo de espectros de espalhamento inelástico Raman (Δν̃ em cm⁻¹ vs. intensidade): calibração de eixo X por deslocamento de referência (ex.: Si 520,5 cm⁻¹), despiking de raios cósmicos (Whitaker–Hayes), suavização Savitzky–Golay, remoção do fundo de fluorescência (linear, polinomial por pontos âncora ou AsLS), normalização (máximo, área, SNV ou pico de referência), detecção automática de picos com FWHM, deconvolução multi-pico não linear por Levenberg–Marquardt (Lorentziana, Gaussiana e Pseudo-Voigt) com resíduos e áreas analíticas exatas, cálculo de razão I₁/I₂ e A₁/A₂, energia de excitação do laser E_L, métricas de carbono L_a (Cançado, 2006), L_D e n_D (Cançado et al., 2011), indicador 2D/G de camadas e exportação reprodutível.',
   formulas: [
     {
       name: 'Deslocamento Raman (Raman Shift)',
@@ -45,13 +45,29 @@ export const RAMAN_METHODOLOGY: MethodologyDoc = {
         'Remove o fundo largo de fotoluminescência ajustando um polinômio de grau m (2 ≤ m ≤ 6) por mínimos quadrados sobre pontos âncora da envoltória inferior com refinamento iterativo.',
     },
     {
-      name: 'Normalização por Máximo ou Área Total',
+      name: 'Normalização Avançada (Máximo, Área, SNV e Pico de Referência)',
       expressionText:
-        'I_max(nu) = I_corr(nu) / max(I_corr);   I_area(nu) = I_corr(nu) / integral(I_corr dnu)',
+        'I_max = I/max(I);  I_area = I/int(I);  I_SNV = (I - mu)/sigma;  I_ref = I / I(nu_ref)',
       latex:
-        'I_{\\text{norm,máx}} = \\frac{I_{\\text{corr}}}{\\max(I_{\\text{corr}})}, \\qquad I_{\\text{norm,área}} = \\frac{I_{\\text{corr}}}{\\int I_{\\text{corr}}(\\Delta\\tilde{\\nu})\\,\\mathrm{d}(\\Delta\\tilde{\\nu})}',
+        'I_{\\text{SNV}} = \\frac{I - \\mu}{\\sigma}, \\qquad I_{\\text{ref}} = \\frac{I}{I(\\Delta\\tilde{\\nu}_{\\text{ref}})}',
       description:
-        'Permite comparar espectros adquiridos com diferentes potências de laser, tempos de integração ou eficiências de coleta. A área total é calculada numericamente pela regra dos trapézios.',
+        'Além da normalização pelo máximo ou pela área integrada, a Variável Normal Padrão (SNV) centraliza o espectro em média zero e desvio padrão unitário, enquanto a normalização por pico de referência fixa a intensidade de uma banda escolhida (ex.: banda G em ~1585 cm⁻¹) em 1 para comparação de espectros empilhados.',
+    },
+    {
+      name: 'Deconvolução Multi-Pico (Lorentziana, Gaussiana e Pseudo-Voigt)',
+      expressionText:
+        'L(x) = A / (1 + ((x - x0)/(w/2))^2);  G(x) = A * exp(-4*ln(2)*((x - x0)/w)^2);  pV(x) = eta*L(x) + (1 - eta)*G(x)',
+      latex:
+        'I_{\\text{pV}}(x) = \\eta\\,\\frac{A}{1 + \\left(\\frac{x - x_0}{w/2}\\right)^2} + (1 - \\eta)\\,A\\exp\\!\\left(-4\\ln 2\\left(\\frac{x - x_0}{w}\\right)^2\\right), \\quad \\eta \\in [0, 1]',
+      description:
+        'Ajuste não linear por Levenberg–Marquardt amortecido com Jacobiano analítico, limites físicos (A ≥ 0, w > 0, η ∈ [0, 1]) e linha de base local opcional. As áreas analíticas exatas são Area_L = (π/2) A w e Area_G = (1/2)√(π/ln 2) A w.',
+    },
+    {
+      name: 'Energia de Excitação do Laser (E_L)',
+      expressionText: 'E_L [eV] = 1239.84193 / lambda_nm',
+      latex: 'E_L\\,[\\text{eV}] = \\frac{1239{,}84193}{\\lambda_{\\text{laser}}\\,[\\text{nm}]}',
+      description:
+        'Converte o comprimento de onda do laser de excitação λ (nm) para energia de fóton E_L (eV), relevante em efeitos de dispersão ressonante (como o deslocamento da banda D em carbonos).',
     },
     {
       name: 'Largura à Meia Altura (FWHM)',
@@ -70,6 +86,23 @@ export const RAMAN_METHODOLOGY: MethodologyDoc = {
       description:
         'Em materiais carbonosos grafíticos (regime nanocristalino, L_a > 2 nm), a relação empírica de Cançado et al. (2006) estima o tamanho médio do cristalito no plano basal L_a (nm) a partir do comprimento de onda do laser λ_laser (nm) e da razão I_D/I_G.',
     },
+    {
+      name: 'Distância Média e Densidade de Defeitos em Grafeno (Cançado et al., 2011)',
+      expressionText:
+        'L_D [nm] = sqrt((1.8e-9) * lambda_nm^4 / (I_D / I_G));   n_D [cm^-2] = (1.8e22 / lambda_nm^4) * (I_D / I_G)',
+      latex:
+        'L_D\\,[\\text{nm}] = \\sqrt{\\frac{1{,}8 \\times 10^{-9}\\,\\lambda_{\\text{laser}}^{4}}{I_D / I_G}}, \\qquad n_D\\,[\\text{cm}^{-2}] = \\frac{1{,}8 \\times 10^{22}}{\\lambda_{\\text{laser}}^{4}}\\,\\left(\\frac{I_D}{I_G}\\right)',
+      description:
+        'Quantifica a distância média entre defeitos pontuais L_D (nm) e a densidade superficial de defeitos n_D (cm⁻²) no regime de baixos defeitos (L_D ≥ 10 nm), conforme Cançado et al. (Nano Letters, 2011).',
+    },
+    {
+      name: 'Indicador de Camadas de Grafeno (I_2D / I_G e FWHM_2D)',
+      expressionText: 'R_2D/G = I_2D / I_G  e  FWHM_2D [cm^-1]',
+      latex:
+        '\\frac{I_{2D}}{I_G}, \\qquad \\text{FWHM}_{2D}\\,[\\text{cm}^{-1}]',
+      description:
+        'A razão I_2D/I_G e a largura à meia altura da banda 2D auxiliam na distinção qualitativa entre grafeno monocamada (I_2D/I_G ≥ 2, banda 2D simétrica e estreita ≤ 38 cm⁻¹), bicamada, poucas camadas e grafite multicamada (Ferrari et al., 2006).',
+    },
   ],
   units: {
     'Δν̃': 'cm⁻¹',
@@ -79,7 +112,11 @@ export const RAMAN_METHODOLOGY: MethodologyDoc = {
     'I₁/I₂': 'adimensional',
     'A₁/A₂': 'adimensional',
     'λ_laser': 'nm',
+    'E_L': 'eV',
     'L_a': 'nm',
+    'L_D': 'nm',
+    'n_D': 'cm⁻²',
+    'η': 'adimensional [0, 1]',
   },
   assumptions: [
     'Os picos Raman correspondem a máximos locais positivos apontando para cima após eventual remoção do fundo contínuo de fluorescência.',
@@ -130,6 +167,16 @@ export const RAMAN_METHODOLOGY: MethodologyDoc = {
       citation:
         'CANÇADO, L. G. et al. General equation for the determination of the crystallite size La of nanographite by Raman spectroscopy. Applied Physics Letters, v. 88, n. 16, 163106, 2006.',
       note: 'Equação empírica dependente do comprimento de onda do laser para cálculo de L_a (nm) a partir da razão I_D/I_G.',
+    },
+    {
+      citation:
+        'CANÇADO, L. G. et al. Quantifying defects in graphene via Raman spectroscopy at different excitation energies. Nano Letters, v. 11, n. 8, p. 3190–3196, 2011.',
+      note: 'Equações de distância média entre defeitos L_D (nm) e densidade de defeitos n_D (cm⁻²) no regime de baixos defeitos (L_D ≥ 10 nm).',
+    },
+    {
+      citation:
+        'MARQUARDT, D. W. An algorithm for least-squares estimation of nonlinear parameters. Journal of the Society for Industrial and Applied Mathematics, v. 11, n. 2, p. 431–441, 1963.',
+      note: 'Método de Levenberg–Marquardt utilizado na deconvolução não linear multi-pico (Lorentziana, Gaussiana e Pseudo-Voigt).',
     },
     {
       citation:

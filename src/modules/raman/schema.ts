@@ -8,7 +8,22 @@ export type RamanBaselineMethod = 'none' | 'linear' | 'poly_anchor' | 'asls';
 /**
  * Modo de normalização da intensidade Raman após correção de linha de base.
  */
-export type RamanNormalization = 'none' | 'max' | 'area';
+export type RamanNormalization =
+  | 'none'
+  | 'max'
+  | 'area'
+  | 'snv'
+  | 'reference_peak';
+
+/**
+ * Perfil analítico de pico para deconvolução espectral.
+ */
+export type RamanPeakProfile = 'lorentzian' | 'gaussian' | 'pseudo_voigt';
+
+/**
+ * Modo de linha de base local dentro da janela de deconvolução.
+ */
+export type RamanDeconvolutionBaselineMode = 'none' | 'constant' | 'linear';
 
 /**
  * Categoria de material associada a uma banda Raman de referência.
@@ -56,11 +71,52 @@ export interface RamanPeakRatioParams {
 }
 
 /**
+ * Semente inicial de uma componente de pico para deconvolução multi-pico.
+ */
+export interface RamanDeconvolutionPeakSeed {
+  id: string;
+  label?: string;
+  centerCm1: number;
+  fwhmCm1: number;
+  amplitude?: number;
+  profile: RamanPeakProfile;
+  /** Fração Lorentziana inicial η ∈ [0, 1] (usada em Pseudo-Voigt). */
+  eta?: number;
+  /** Quando `true`, mantém o centro travado durante o ajuste não linear. */
+  lockCenter?: boolean;
+  /** Quando `true`, mantém a FWHM travada durante o ajuste não linear. */
+  lockFwhm?: boolean;
+}
+
+/**
+ * Parâmetros configuráveis de deconvolução multi-pico (Levenberg-Marquardt).
+ */
+export interface RamanDeconvolutionParams {
+  enabled: boolean;
+  /** Limite inferior da janela espectral de ajuste (cm⁻¹). */
+  fitMinCm1: number;
+  /** Limite superior da janela espectral de ajuste (cm⁻¹). */
+  fitMaxCm1: number;
+  /** Perfil padrão atribuído a novos picos. */
+  defaultProfile: RamanPeakProfile;
+  /** Linha de base local opcional dentro da janela de ajuste. */
+  localBaseline: RamanDeconvolutionBaselineMode;
+  /** Número máximo de iterações de Levenberg-Marquardt. */
+  maxIterations: number;
+  /** Lista de sementes de picos (se vazia com `enabled=true`, inicializa pelos picos detectados na janela). */
+  peaks: RamanDeconvolutionPeakSeed[];
+  /** Quando `true` e o ajuste convergir, usa amplitudes e áreas deconvoluídas no cálculo de razão I₁/I₂ e L_a. */
+  useForPeakRatio: boolean;
+}
+
+/**
  * Parâmetros configuráveis do processamento de Espectroscopia Raman.
  */
 export interface RamanParams {
   /** Faixa opcional de deslocamento Raman [min, max] em cm⁻¹. */
   shiftRange?: [number, number] | null;
+  /** Deslocamento de calibração do eixo X em cm⁻¹ aplicado antes de todo o processamento (padrão: 0). */
+  shiftOffsetCm1?: number;
   /** Comprimento de onda do laser de excitação em nm (ex.: 514, 532, 633, 785). */
   laserWavelengthNm?: number | null;
   /** Remoção opcional de raios cósmicos (Whitaker-Hayes) antes da linha de base e suavização. */
@@ -83,6 +139,10 @@ export interface RamanParams {
   clampNegativeAfterBaseline?: boolean;
   /** Normalização após correção de linha de base (padrão: `'none'`). */
   normalization?: RamanNormalization;
+  /** Posição alvo (cm⁻¹) do pico de referência quando `normalization === 'reference_peak'` (padrão: 1585). */
+  referencePeakTargetCm1?: number;
+  /** Tolerância (cm⁻¹) em torno do pico de referência na normalização (padrão: 40). */
+  referencePeakToleranceCm1?: number;
   /** Proeminência mínima em % da intensidade máxima corrigida (padrão: 5). */
   minProminencePct?: number;
   /** Distância mínima entre picos detectados em cm⁻¹ (padrão: 20). */
@@ -95,6 +155,8 @@ export interface RamanParams {
   maxPeaks?: number;
   /** Configuração opcional de razão entre dois picos selecionados (ex.: I_D / I_G). */
   peakRatio?: RamanPeakRatioParams;
+  /** Configuração opcional de deconvolução multi-pico por Levenberg-Marquardt. */
+  deconvolution?: Partial<RamanDeconvolutionParams>;
 }
 
 /**
@@ -102,6 +164,7 @@ export interface RamanParams {
  */
 export interface ResolvedRamanParams {
   shiftRange: [number, number] | null;
+  shiftOffsetCm1: number;
   laserWavelengthNm: number | null;
   despiking: RamanDespikingParams;
   smoothing: RamanSmoothingParams;
@@ -113,12 +176,15 @@ export interface ResolvedRamanParams {
   aslsIterations: number;
   clampNegativeAfterBaseline: boolean;
   normalization: RamanNormalization;
+  referencePeakTargetCm1: number;
+  referencePeakToleranceCm1: number;
   minProminencePct: number;
   minPeakDistanceCm1: number;
   minFwhmCm1: number;
   maxFwhmCm1: number;
   maxPeaks: number;
   peakRatio: RamanPeakRatioParams;
+  deconvolution: RamanDeconvolutionParams;
 }
 
 /**
@@ -126,6 +192,7 @@ export interface ResolvedRamanParams {
  */
 export const defaultRamanParams: ResolvedRamanParams = {
   shiftRange: null,
+  shiftOffsetCm1: 0,
   laserWavelengthNm: 532,
   despiking: {
     enabled: false,
@@ -144,6 +211,8 @@ export const defaultRamanParams: ResolvedRamanParams = {
   aslsIterations: 10,
   clampNegativeAfterBaseline: true,
   normalization: 'none',
+  referencePeakTargetCm1: 1585,
+  referencePeakToleranceCm1: 40,
   minProminencePct: 5,
   minPeakDistanceCm1: 20,
   minFwhmCm1: 3,
@@ -156,6 +225,16 @@ export const defaultRamanParams: ResolvedRamanParams = {
     toleranceCm1: 60,
     peak1Label: 'D',
     peak2Label: 'G',
+  },
+  deconvolution: {
+    enabled: false,
+    fitMinCm1: 1100,
+    fitMaxCm1: 1800,
+    defaultProfile: 'pseudo_voigt',
+    localBaseline: 'linear',
+    maxIterations: 80,
+    peaks: [],
+    useForPeakRatio: true,
   },
 };
 
@@ -215,6 +294,64 @@ export interface RamanPeak {
 }
 
 /**
+ * Resultado de uma componente individual da deconvolução multi-pico.
+ */
+export interface RamanDeconvolutionComponentResult {
+  id: string;
+  label: string;
+  profile: RamanPeakProfile;
+  centerCm1: number;
+  amplitude: number;
+  fwhmCm1: number;
+  /** Fração Lorentziana η ∈ [0, 1] (1 = Lorentziana pura, 0 = Gaussiana pura). */
+  eta: number;
+  /** Área analítica exata da componente. */
+  area: number;
+  /** Fração relativa de área (%) sobre a soma das áreas das componentes. */
+  areaFractionPct: number;
+  /** Curva individual avaliada sobre `shiftCm1` da janela de ajuste. */
+  curve: number[];
+  /** Sugestões de atribuição vibracional para o centro ajustado. */
+  suggestedAssignments: RamanAssignmentSuggestion[];
+}
+
+/**
+ * Resultado completo da deconvolução multi-pico por Levenberg-Marquardt.
+ */
+export interface RamanDeconvolutionResult {
+  fitMinCm1: number;
+  fitMaxCm1: number;
+  defaultProfile: RamanPeakProfile;
+  localBaseline: RamanDeconvolutionBaselineMode;
+  baselineIntercept: number;
+  baselineSlope: number;
+  /** Vetor de deslocamento Raman (cm⁻¹) dentro da janela de ajuste. */
+  shiftCm1: number[];
+  /** Intensidade experimental (processada) dentro da janela de ajuste. */
+  experimental: number[];
+  /** Soma das componentes ajustadas + linha de base local. */
+  fittedEnvelope: number[];
+  /** Resíduos ponto a ponto (`y_exp - y_fit`). */
+  residuals: number[];
+  /** Linha de base local avaliada dentro da janela. */
+  localBaselineCurve: number[];
+  /** Componentes ajustadas ordenadas por centro crescente. */
+  components: RamanDeconvolutionComponentResult[];
+  /** Coeficiente de determinação R². */
+  r2: number;
+  /** Coeficiente de determinação ajustado R²_aj. */
+  r2Adjusted: number;
+  /** Raiz do erro quadrático médio (RMSE). */
+  rmse: number;
+  /** Qui-quadrado reduzido (SSR / graus de liberdade). */
+  reducedChi2: number;
+  /** Número de iterações executadas pelo otimizador. */
+  iterations: number;
+  /** Indica se o critério de convergência foi atingido. */
+  converged: boolean;
+}
+
+/**
  * Resultado do cálculo de razão entre dois picos selecionados (ex.: I_D / I_G).
  */
 export interface RamanPeakRatioResult {
@@ -224,21 +361,53 @@ export interface RamanPeakRatioResult {
   peak2TargetCm1: number;
   peak1: RamanPeak | null;
   peak2: RamanPeak | null;
+  /** Origem das intensidades/áreas usadas na razão (`'peaks'` ou `'deconvolution'`). */
+  source: 'peaks' | 'deconvolution';
   /** Razão por altura/intensidade: I_1 / I_2. */
   intensityRatio: number | null;
-  /** Razão por área aproximada: A_1 / A_2. */
+  /** Razão por área aproximada (ou analítica quando deconvoluído): A_1 / A_2. */
   areaRatio: number | null;
   /** Comprimento de onda do laser (nm) usado para Cançado, quando definido. */
   laserWavelengthNm: number | null;
   /** Tamanho médio do cristalito no plano L_a (nm) pela equação de Cançado (2006), quando aplicável a D/G. */
   crystalliteSizeLaNm: number | null;
+  /** Distância média entre defeitos L_D (nm) por Cançado et al. (2011), quando aplicável a D/G. */
+  defectDistanceLdNm: number | null;
+  /** Densidade de defeitos n_D (cm⁻²) por Cançado et al. (2011), quando aplicável a D/G. */
+  defectDensityNdCm2: number | null;
+}
+
+/**
+ * Métricas avançadas de materiais carbonosos (Cançado 2006 / 2011 e razão 2D/G).
+ */
+export interface RamanCarbonMetrics {
+  /** Energia de excitação do laser E_L (eV) = 1239,84193 / λ_nm. */
+  laserEnergyEv: number | null;
+  /** Razão I_D / I_G utilizada nos cálculos de defeitos. */
+  idIgRatio: number | null;
+  /** Origem das intensidades usadas (`'deconvolution'` ou `'peaks'`). */
+  source: 'deconvolution' | 'peaks';
+  /** Tamanho médio do cristalito no plano L_a (nm) — Cançado (2006). */
+  crystalliteSizeLaNm: number | null;
+  /** Distância média entre defeitos L_D (nm) — Cançado et al. (2011). */
+  defectDistanceLdNm: number | null;
+  /** Densidade de defeitos n_D (cm⁻²) — Cançado et al. (2011). */
+  defectDensityNdCm2: number | null;
+  /** Indica se L_D ≥ 10 nm (regime de baixos defeitos válido para Cançado 2011). */
+  isLowDefectRegime: boolean | null;
+  /** Razão I_2D / I_G quando bandas 2D e G estão presentes. */
+  i2dIgRatio: number | null;
+  /** FWHM da banda 2D (cm⁻¹) quando presente. */
+  fwhm2dCm1: number | null;
+  /** Interpretação qualitativa do número de camadas (monocamada, bicamada, poucas camadas ou grafítico). */
+  grapheneLayerEstimate: string | null;
 }
 
 /**
  * Resultado completo do processamento matemático de um espectro Raman.
  */
 export interface RamanResult {
-  /** Deslocamento Raman ordenado em ordem crescente (cm⁻¹). */
+  /** Deslocamento Raman ordenado em ordem crescente (cm⁻¹), já com `shiftOffsetCm1` aplicado. */
   shiftCm1: number[];
   /** Intensidade original sanitizada e ordenada. */
   rawIntensity: number[];
@@ -258,6 +427,12 @@ export interface RamanResult {
   mainPeak: RamanPeak | null;
   /** Resultado da razão entre dois picos selecionados (quando habilitada). */
   peakRatio: RamanPeakRatioResult | null;
+  /** Resultado da deconvolução multi-pico (quando habilitada). */
+  deconvolution: RamanDeconvolutionResult | null;
+  /** Energia de excitação do laser E_L (eV) = 1239,84193 / λ_nm. */
+  laserEnergyEv: number | null;
+  /** Métricas avançadas de carbono (L_a, L_D, n_D, I_2D/I_G e estimativa de camadas). */
+  carbonMetrics: RamanCarbonMetrics | null;
   /** Área total sob o espectro corrigido antes da normalização. */
   totalCorrectedArea: number;
   /** Fator escalar aplicado na normalização (1 se `'none'`). */

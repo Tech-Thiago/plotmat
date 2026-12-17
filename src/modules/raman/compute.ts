@@ -2,8 +2,12 @@ import { trapezoidalIntegral } from '../../core/math/integration.ts';
 import { savitzkyGolay } from '../../core/math/savitzkyGolay.ts';
 import type { AnalysisWarning } from '../../core/types/index.ts';
 import { suggestRamanAssignments } from './assignments.ts';
+import { fitRamanDeconvolution } from './deconvolution.ts';
 import {
   defaultRamanParams,
+  type RamanCarbonMetrics,
+  type RamanDeconvolutionComponentResult,
+  type RamanDeconvolutionResult,
   type RamanInput,
   type RamanParams,
   type RamanPeak,
@@ -77,8 +81,37 @@ function resolveRamanParams(params?: RamanParams): ResolvedRamanParams {
     ),
   );
 
+  const shiftOffsetCm1 =
+    params?.shiftOffsetCm1 !== undefined && Number.isFinite(params.shiftOffsetCm1)
+      ? params.shiftOffsetCm1
+      : defaultRamanParams.shiftOffsetCm1;
+
+  const referencePeakTargetCm1 =
+    params?.referencePeakTargetCm1 !== undefined &&
+    Number.isFinite(params.referencePeakTargetCm1)
+      ? params.referencePeakTargetCm1
+      : defaultRamanParams.referencePeakTargetCm1;
+  const referencePeakToleranceCm1 = Math.max(
+    1,
+    params?.referencePeakToleranceCm1 !== undefined &&
+      Number.isFinite(params.referencePeakToleranceCm1)
+      ? params.referencePeakToleranceCm1
+      : defaultRamanParams.referencePeakToleranceCm1,
+  );
+
+  const rawDeconv = params?.deconvolution;
+  const rawFitMin =
+    rawDeconv?.fitMinCm1 !== undefined && Number.isFinite(rawDeconv.fitMinCm1)
+      ? rawDeconv.fitMinCm1
+      : defaultRamanParams.deconvolution.fitMinCm1;
+  const rawFitMax =
+    rawDeconv?.fitMaxCm1 !== undefined && Number.isFinite(rawDeconv.fitMaxCm1)
+      ? rawDeconv.fitMaxCm1
+      : defaultRamanParams.deconvolution.fitMaxCm1;
+
   return {
     shiftRange,
+    shiftOffsetCm1,
     laserWavelengthNm,
     despiking: {
       enabled:
@@ -107,6 +140,8 @@ function resolveRamanParams(params?: RamanParams): ResolvedRamanParams {
       params?.clampNegativeAfterBaseline ??
       defaultRamanParams.clampNegativeAfterBaseline,
     normalization: params?.normalization ?? defaultRamanParams.normalization,
+    referencePeakTargetCm1,
+    referencePeakToleranceCm1,
     minProminencePct: Math.max(
       0.1,
       Math.min(
@@ -147,6 +182,31 @@ function resolveRamanParams(params?: RamanParams): ResolvedRamanParams {
         params?.peakRatio?.peak1Label ?? defaultRamanParams.peakRatio.peak1Label,
       peak2Label:
         params?.peakRatio?.peak2Label ?? defaultRamanParams.peakRatio.peak2Label,
+    },
+    deconvolution: {
+      enabled: rawDeconv?.enabled ?? defaultRamanParams.deconvolution.enabled,
+      fitMinCm1: Math.min(rawFitMin, rawFitMax),
+      fitMaxCm1: Math.max(rawFitMin, rawFitMax),
+      defaultProfile:
+        rawDeconv?.defaultProfile ??
+        defaultRamanParams.deconvolution.defaultProfile,
+      localBaseline:
+        rawDeconv?.localBaseline ??
+        defaultRamanParams.deconvolution.localBaseline,
+      maxIterations: Math.max(
+        10,
+        Math.min(
+          300,
+          Math.round(
+            rawDeconv?.maxIterations ??
+              defaultRamanParams.deconvolution.maxIterations,
+          ),
+        ),
+      ),
+      peaks: rawDeconv?.peaks ? rawDeconv.peaks.map((p) => ({ ...p })) : [],
+      useForPeakRatio:
+        rawDeconv?.useForPeakRatio ??
+        defaultRamanParams.deconvolution.useForPeakRatio,
     },
   };
 }
@@ -581,6 +641,23 @@ export function computeRamanAslsBaseline(
 }
 
 /**
+ * Calcula a energia de excitação do laser `E_L (eV) = 1239,84193 / lambda_nm`.
+ */
+export function computeLaserEnergyEv(
+  laserWavelengthNm: number | null | undefined,
+): number | null {
+  if (
+    laserWavelengthNm === null ||
+    laserWavelengthNm === undefined ||
+    !Number.isFinite(laserWavelengthNm) ||
+    laserWavelengthNm <= 0
+  ) {
+    return null;
+  }
+  return 1239.84193 / laserWavelengthNm;
+}
+
+/**
  * Calcula o tamanho médio do cristalito no plano L_a (nm) pela equação de
  * Cançado et al. (Appl. Phys. Lett. 88, 163106, 2006):
  * `L_a = (2.4e-10) * (lambda_nm^4) * (I_D / I_G)^(-1)`.
@@ -601,12 +678,96 @@ export function computeCancadoLaNm(
   return (2.4e-10 * lambda4) / idIgRatio;
 }
 
+/**
+ * Calcula a distância média entre defeitos `L_D (nm)` e a densidade de defeitos
+ * `n_D (cm⁻²)` segundo Cançado et al. (Nano Letters 11, 3190–3196, 2011):
+ * - `L_D (nm) = sqrt((1.8e-9) * lambda_nm^4 / (I_D / I_G))`
+ * - `n_D (cm^-2) = (1.8e22 / lambda_nm^4) * (I_D / I_G)`
+ *
+ * Válido no regime de baixos defeitos (`L_D >= 10 nm`).
+ */
+export function computeCancadoDefectMetrics(
+  laserWavelengthNm: number,
+  idIgRatio: number,
+): {
+  defectDistanceLdNm: number;
+  defectDensityNdCm2: number;
+  isLowDefectRegime: boolean;
+} | null {
+  if (
+    !Number.isFinite(laserWavelengthNm) ||
+    laserWavelengthNm <= 0 ||
+    !Number.isFinite(idIgRatio) ||
+    idIgRatio <= 1e-12
+  ) {
+    return null;
+  }
+  const lambda4 = Math.pow(laserWavelengthNm, 4);
+  const defectDistanceLdNm = Math.sqrt((1.8e-9 * lambda4) / idIgRatio);
+  const defectDensityNdCm2 = (1.8e22 / lambda4) * idIgRatio;
+  return {
+    defectDistanceLdNm,
+    defectDensityNdCm2,
+    isLowDefectRegime: defectDistanceLdNm >= 10,
+  };
+}
+
+/**
+ * Calcula o deslocamento de calibração `Δx (cm⁻¹)` necessário para alinhar
+ * o pico detectado mais próximo à posição teórica de referência (ex.: Si 520,5 cm⁻¹).
+ */
+export function computeCalibrationOffsetCm1(
+  peaks: readonly RamanPeak[],
+  referenceCm1: number,
+  toleranceCm1 = 40,
+  currentOffsetCm1 = 0,
+): number | null {
+  const closest = findClosestRamanPeak(peaks, referenceCm1, toleranceCm1);
+  if (!closest) return null;
+  const delta = referenceCm1 - closest.shiftCm1;
+  return Math.round((currentOffsetCm1 + delta) * 100) / 100;
+}
+
 function isCarbonDBand(shiftCm1: number): boolean {
   return shiftCm1 >= 1300 && shiftCm1 <= 1400;
 }
 
 function isCarbonGBand(shiftCm1: number): boolean {
   return shiftCm1 >= 1545 && shiftCm1 <= 1630;
+}
+
+function estimateGrapheneLayers(
+  i2dIgRatio: number,
+  fwhm2dCm1: number | null,
+): string {
+  const w = fwhm2dCm1 ?? 50;
+  if (i2dIgRatio >= 2.0 && w <= 38) {
+    return 'Monocamada (1L)';
+  }
+  if (i2dIgRatio >= 1.0 && i2dIgRatio < 2.0 && w <= 58) {
+    return 'Bicamada (2L)';
+  }
+  if (i2dIgRatio >= 0.5 && w <= 78) {
+    return 'Poucas camadas (3–5L)';
+  }
+  return 'Grafítico / Multicamada';
+}
+
+function findClosestDeconvComponent(
+  components: readonly RamanDeconvolutionComponentResult[],
+  targetCm1: number,
+  toleranceCm1: number,
+): RamanDeconvolutionComponentResult | null {
+  let best: RamanDeconvolutionComponentResult | null = null;
+  let bestDist = Infinity;
+  for (const comp of components) {
+    const dist = Math.abs(comp.centerCm1 - targetCm1);
+    if (dist <= toleranceCm1 && dist < bestDist) {
+      bestDist = dist;
+      best = comp;
+    }
+  }
+  return best;
 }
 
 function estimatePeakFwhmAndArea(
@@ -710,7 +871,9 @@ function detectRamanPeaks(
 
   // Garante denominador fisicamente consistente (evita prominencePct > 100% mesmo sem truncamento)
   const effectiveFloor =
-    params.baselineMethod === 'none' ? globalMin : Math.min(0, globalMin);
+    params.baselineMethod === 'none' || params.normalization === 'snv'
+      ? globalMin
+      : Math.min(0, globalMin);
   const dynamicRange = Math.max(1e-12, globalMax - effectiveFloor);
   const minProminenceAbs = (params.minProminencePct / 100) * dynamicRange;
 
@@ -746,14 +909,14 @@ function detectRamanPeaks(
           if (processedY[k] > yPeak) break;
         }
 
-        // Quando há linha de base subtraída, trata piso mínimo em 0 para não inflar proeminência por overshoot negativo
+        // Quando há linha de base subtraída (e não SNV), trata piso mínimo em 0 para não inflar proeminência por overshoot negativo
         const valleyRef =
-          params.baselineMethod !== 'none'
+          params.baselineMethod !== 'none' && params.normalization !== 'snv'
             ? Math.max(0, Math.max(leftMin, rightMin))
             : Math.max(leftMin, rightMin);
         const prominence = Math.max(0, yPeak - valleyRef);
 
-        if (prominence >= minProminenceAbs && yPeak > 0) {
+        if (prominence >= minProminenceAbs && (yPeak > 0 || params.normalization === 'snv')) {
           candidates.push({ index: peakIdx, prominence, leftMin, rightMin });
         }
       }
@@ -788,7 +951,7 @@ function detectRamanPeaks(
     // Ancora a FWHM na base local/proeminência do pico (evita inflação em picos sobrepostos ou degraus)
     const localValleyBase = Math.max(cand.leftMin, cand.rightMin);
     const peakBase =
-      params.baselineMethod !== 'none'
+      params.baselineMethod !== 'none' && params.normalization !== 'snv'
         ? Math.max(0, localValleyBase)
         : localValleyBase;
 
@@ -917,12 +1080,13 @@ export function computeRaman(
   const pairs: Array<{ x: number; y: number }> = [];
 
   for (let i = 0; i < nRaw; i += 1) {
-    const x = input.rawShiftCm1[i];
+    const rawX = input.rawShiftCm1[i];
     const y = input.rawIntensity[i];
-    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    if (!Number.isFinite(rawX) || !Number.isFinite(y)) {
       droppedCount += 1;
       continue;
     }
+    const x = rawX + resolvedParams.shiftOffsetCm1;
     if (resolvedParams.shiftRange) {
       const [lo, hi] = resolvedParams.shiftRange;
       if (x < lo || x > hi) {
@@ -1109,6 +1273,50 @@ export function computeRaman(
           'Área total corrigida nula; normalização por área ignorada.',
       });
     }
+  } else if (resolvedParams.normalization === 'snv') {
+    const nPts = baselineCorrected.length;
+    const mean =
+      baselineCorrected.reduce((acc, v) => acc + v, 0) / Math.max(1, nPts);
+    let varSum = 0;
+    for (let i = 0; i < nPts; i += 1) {
+      const d = baselineCorrected[i] - mean;
+      varSum += d * d;
+    }
+    const std = Math.sqrt(varSum / Math.max(1, nPts));
+    if (Number.isFinite(std) && std > 1e-12) {
+      normalizationFactor = std;
+      processedIntensity = baselineCorrected.map((v) => (v - mean) / std);
+    } else {
+      processedIntensity = [...baselineCorrected];
+      warnings.push({
+        level: 'warning',
+        code: 'RAMAN_NORM_SNV_ZERO',
+        message:
+          'Desvio padrão nulo no espectro corrigido; normalização SNV ignorada.',
+      });
+    }
+  } else if (resolvedParams.normalization === 'reference_peak') {
+    const target = resolvedParams.referencePeakTargetCm1;
+    const tol = resolvedParams.referencePeakToleranceCm1;
+    let refMax = -Infinity;
+    for (let i = 0; i < shiftCm1.length; i += 1) {
+      if (Math.abs(shiftCm1[i] - target) <= tol) {
+        if (baselineCorrected[i] > refMax) {
+          refMax = baselineCorrected[i];
+        }
+      }
+    }
+    if (Number.isFinite(refMax) && refMax > 1e-12) {
+      normalizationFactor = refMax;
+      processedIntensity = baselineCorrected.map((v) => v / refMax);
+    } else {
+      processedIntensity = [...baselineCorrected];
+      warnings.push({
+        level: 'warning',
+        code: 'RAMAN_NORM_REF_PEAK_NOT_FOUND',
+        message: `Nenhum sinal positivo encontrado próximo ao pico de referência (${target.toFixed(1)} ± ${tol.toFixed(0)} cm⁻¹); normalização ignorada.`,
+      });
+    }
   } else {
     processedIntensity = [...baselineCorrected];
   }
@@ -1146,8 +1354,41 @@ export function computeRaman(
     });
   }
 
-  // 5. Cálculo opcional de razão entre dois picos selecionados (ex.: I_D / I_G) e L_a (Cançado)
+  // 5. Deconvolução multi-pico opcional (Levenberg-Marquardt)
+  let deconvolution: RamanDeconvolutionResult | null = null;
+  if (resolvedParams.deconvolution.enabled) {
+    deconvolution = fitRamanDeconvolution(
+      shiftCm1,
+      processedIntensity,
+      resolvedParams.deconvolution,
+      peaks,
+    );
+    if (!deconvolution) {
+      warnings.push({
+        level: 'warning',
+        code: 'RAMAN_DECONV_INSUFFICIENT_DATA',
+        message:
+          'Não foi possível executar a deconvolução: verifique se há pontos e picos suficientes dentro da janela espectral configurada.',
+      });
+    } else if (!deconvolution.converged) {
+      warnings.push({
+        level: 'warning',
+        code: 'RAMAN_DECONV_NOT_CONVERGED',
+        message: `A deconvolução atingiu ${deconvolution.iterations} iterações sem convergência estrita (R² = ${deconvolution.r2.toFixed(4)}). Ajuste as sementes ou a janela.`,
+      });
+    }
+  }
+
+  const laserEnergyEv = computeLaserEnergyEv(resolvedParams.laserWavelengthNm);
+
+  // 6. Cálculo opcional de razão entre dois picos selecionados (ex.: I_D / I_G), L_a (2006) e L_D / n_D (2011)
   let peakRatio: RamanPeakRatioResult | null = null;
+  const canUseDeconvForRatio =
+    deconvolution !== null &&
+    deconvolution.converged &&
+    resolvedParams.deconvolution.useForPeakRatio &&
+    deconvolution.components.length >= 2;
+
   if (resolvedParams.peakRatio.enabled) {
     const {
       peak1TargetCm1,
@@ -1160,38 +1401,72 @@ export function computeRaman(
     const peak1 = findClosestRamanPeak(peaks, peak1TargetCm1, toleranceCm1);
     const peak2 = findClosestRamanPeak(peaks, peak2TargetCm1, toleranceCm1);
 
-    const intensityRatio =
+    let source: 'peaks' | 'deconvolution' = 'peaks';
+    let intensityRatio: number | null =
       peak1 && peak2 && peak2.intensity > 1e-12
         ? peak1.intensity / peak2.intensity
         : null;
-    const areaRatio =
+    let areaRatio: number | null =
       peak1 && peak2 && peak2.area > 1e-12 ? peak1.area / peak2.area : null;
+    let pos1Cm1 = peak1?.shiftCm1 ?? null;
+    let pos2Cm1 = peak2?.shiftCm1 ?? null;
 
-    let crystalliteSizeLaNm: number | null = null;
-    if (
-      peak1 &&
-      peak2 &&
-      resolvedParams.laserWavelengthNm !== null &&
-      resolvedParams.laserWavelengthNm > 0
-    ) {
-      if (isCarbonDBand(peak1.shiftCm1) && isCarbonGBand(peak2.shiftCm1) && intensityRatio !== null) {
-        crystalliteSizeLaNm = computeCancadoLaNm(
-          resolvedParams.laserWavelengthNm,
-          intensityRatio,
-        );
-      } else if (
-        isCarbonGBand(peak1.shiftCm1) &&
-        isCarbonDBand(peak2.shiftCm1) &&
-        peak1.intensity > 1e-12
-      ) {
-        crystalliteSizeLaNm = computeCancadoLaNm(
-          resolvedParams.laserWavelengthNm,
-          peak2.intensity / peak1.intensity,
-        );
+    if (canUseDeconvForRatio && deconvolution) {
+      const comp1 = findClosestDeconvComponent(
+        deconvolution.components,
+        peak1TargetCm1,
+        toleranceCm1,
+      );
+      const comp2 = findClosestDeconvComponent(
+        deconvolution.components,
+        peak2TargetCm1,
+        toleranceCm1,
+      );
+      if (comp1 && comp2 && comp1.id !== comp2.id && comp2.amplitude > 1e-12) {
+        source = 'deconvolution';
+        intensityRatio = comp1.amplitude / comp2.amplitude;
+        areaRatio = comp2.area > 1e-12 ? comp1.area / comp2.area : null;
+        pos1Cm1 = comp1.centerCm1;
+        pos2Cm1 = comp2.centerCm1;
       }
     }
 
-    if (!peak1 || !peak2) {
+    let crystalliteSizeLaNm: number | null = null;
+    let defectDistanceLdNm: number | null = null;
+    let defectDensityNdCm2: number | null = null;
+
+    if (
+      pos1Cm1 !== null &&
+      pos2Cm1 !== null &&
+      intensityRatio !== null &&
+      intensityRatio > 1e-12 &&
+      resolvedParams.laserWavelengthNm !== null &&
+      resolvedParams.laserWavelengthNm > 0
+    ) {
+      let idIgForCancado: number | null = null;
+      if (isCarbonDBand(pos1Cm1) && isCarbonGBand(pos2Cm1)) {
+        idIgForCancado = intensityRatio;
+      } else if (isCarbonGBand(pos1Cm1) && isCarbonDBand(pos2Cm1)) {
+        idIgForCancado = 1 / intensityRatio;
+      }
+
+      if (idIgForCancado !== null) {
+        crystalliteSizeLaNm = computeCancadoLaNm(
+          resolvedParams.laserWavelengthNm,
+          idIgForCancado,
+        );
+        const defectMetrics = computeCancadoDefectMetrics(
+          resolvedParams.laserWavelengthNm,
+          idIgForCancado,
+        );
+        if (defectMetrics) {
+          defectDistanceLdNm = defectMetrics.defectDistanceLdNm;
+          defectDensityNdCm2 = defectMetrics.defectDensityNdCm2;
+        }
+      }
+    }
+
+    if (source === 'peaks' && (!peak1 || !peak2)) {
       warnings.push({
         level: 'warning',
         code: 'RAMAN_RATIO_PEAK_NOT_FOUND',
@@ -1207,11 +1482,74 @@ export function computeRaman(
       peak2TargetCm1,
       peak1,
       peak2,
+      source,
       intensityRatio,
       areaRatio,
       laserWavelengthNm: resolvedParams.laserWavelengthNm,
       crystalliteSizeLaNm,
+      defectDistanceLdNm,
+      defectDensityNdCm2,
     };
+  }
+
+  // 7. Métricas avançadas de carbono (L_a, L_D, n_D e indicador 2D/G)
+  let carbonMetrics: RamanCarbonMetrics | null = null;
+  {
+    let carbonSource: 'deconvolution' | 'peaks' = 'peaks';
+    let idIgRatio: number | null = null;
+    let i2dIgRatio: number | null = null;
+    let fwhm2dCm1: number | null = null;
+
+    // Prioriza componentes deconvoluídas para D/G quando disponíveis e ativas
+    if (canUseDeconvForRatio && deconvolution) {
+      const compD = findClosestDeconvComponent(deconvolution.components, 1350, 50);
+      const compG = findClosestDeconvComponent(deconvolution.components, 1585, 45);
+      if (compD && compG && compG.amplitude > 1e-12) {
+        idIgRatio = compD.amplitude / compG.amplitude;
+        carbonSource = 'deconvolution';
+      }
+    }
+
+    // Fallback para picos detectados (ou razão D/G já computada)
+    const detectedD = findClosestRamanPeak(peaks, 1350, 50);
+    const detectedG = findClosestRamanPeak(peaks, 1585, 45);
+    const detected2D = findClosestRamanPeak(peaks, 2690, 90);
+
+    if (idIgRatio === null && detectedD && detectedG && detectedG.intensity > 1e-12) {
+      idIgRatio = detectedD.intensity / detectedG.intensity;
+      carbonSource = 'peaks';
+    }
+
+    if (detected2D && detectedG && detectedG.intensity > 1e-12) {
+      i2dIgRatio = detected2D.intensity / detectedG.intensity;
+      fwhm2dCm1 = detected2D.fwhmCm1;
+    }
+
+    const wl = resolvedParams.laserWavelengthNm;
+    const laNm =
+      idIgRatio !== null && wl !== null ? computeCancadoLaNm(wl, idIgRatio) : null;
+    const defects =
+      idIgRatio !== null && wl !== null
+        ? computeCancadoDefectMetrics(wl, idIgRatio)
+        : null;
+
+    if (idIgRatio !== null || i2dIgRatio !== null) {
+      carbonMetrics = {
+        laserEnergyEv,
+        idIgRatio,
+        source: carbonSource,
+        crystalliteSizeLaNm: laNm,
+        defectDistanceLdNm: defects?.defectDistanceLdNm ?? null,
+        defectDensityNdCm2: defects?.defectDensityNdCm2 ?? null,
+        isLowDefectRegime: defects?.isLowDefectRegime ?? null,
+        i2dIgRatio,
+        fwhm2dCm1,
+        grapheneLayerEstimate:
+          i2dIgRatio !== null
+            ? estimateGrapheneLayers(i2dIgRatio, fwhm2dCm1)
+            : null,
+      };
+    }
   }
 
   return {
@@ -1225,6 +1563,9 @@ export function computeRaman(
     peaks,
     mainPeak,
     peakRatio,
+    deconvolution,
+    laserEnergyEv,
+    carbonMetrics,
     totalCorrectedArea,
     normalizationFactor,
     resolvedParams,

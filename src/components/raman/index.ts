@@ -3,6 +3,11 @@ export {
   type RamanBatchComparisonTableProps,
 } from './RamanBatchComparisonTable.tsx';
 export {
+  DECONV_COMPONENT_COLORS,
+  RamanDeconvolutionPanel,
+  type RamanDeconvolutionPanelProps,
+} from './RamanDeconvolutionPanel.tsx';
+export {
   RamanExportPanel,
   type RamanExportPanelProps,
 } from './RamanExportPanel.tsx';

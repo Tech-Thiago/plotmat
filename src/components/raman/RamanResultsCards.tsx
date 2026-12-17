@@ -30,7 +30,7 @@ export function RamanResultsCards({
   const bridge = useRamanWorkspaceBridge();
   const effectiveComparison = comparisonItems ?? bridge.visibleComparisonItems;
 
-  const { mainPeak, peakRatio } = result;
+  const { mainPeak, peakRatio, carbonMetrics, laserEnergyEv } = result;
   const primaryAssignment = mainPeak?.suggestedAssignments[0]?.band ?? null;
 
   const getTableData = () => buildRamanPeaksTableData(sampleName, result);
@@ -193,17 +193,28 @@ export function RamanResultsCards({
               <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 {formatDisplayNumber(result.resolvedParams.laserWavelengthNm, 0)}{' '}
                 nm
+                {laserEnergyEv !== null
+                  ? ` · ${formatDisplayNumber(laserEnergyEv, 2)} eV`
+                  : ''}
               </span>
             )}
           </div>
           {peakRatio ? (
             <>
-              <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+              <div className="mt-1 flex flex-wrap items-baseline gap-2 tabular-nums">
                 <span className="text-2xl font-semibold tracking-tight text-teal-700 dark:text-teal-400">
                   {peakRatio.intensityRatio !== null
                     ? formatDisplayNumber(peakRatio.intensityRatio, 3)
                     : '—'}
                 </span>
+                {peakRatio.source === 'deconvolution' && (
+                  <span
+                    title="Razão calculada a partir das amplitudes e áreas analíticas da deconvolução"
+                    className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-sky-950/60 dark:text-sky-300"
+                  >
+                    Deconvoluído
+                  </span>
+                )}
                 {peakRatio.crystalliteSizeLaNm !== null && (
                   <span
                     title="Tamanho médio de cristalito no plano L_a pela equação de Cançado (2006)"
@@ -232,6 +243,105 @@ export function RamanResultsCards({
           )}
         </div>
       </div>
+
+      {/* Faixa complementar de métricas avançadas de carbono (Cançado 2011 e 2D/G) */}
+      {carbonMetrics &&
+        (carbonMetrics.defectDistanceLdNm !== null ||
+          carbonMetrics.i2dIgRatio !== null) && (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {carbonMetrics.defectDistanceLdNm !== null &&
+              carbonMetrics.defectDensityNdCm2 !== null && (
+                <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-2.5 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Defeitos em Carbono — Cançado et al. (2011)
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        carbonMetrics.isLowDefectRegime
+                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                          : 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                      }`}
+                    >
+                      {carbonMetrics.isLowDefectRegime
+                        ? 'Regime baixos defeitos (L_D ≥ 10 nm)'
+                        : 'Atenção: L_D < 10 nm (fora do regime)'}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 tabular-nums text-xs">
+                    <span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        L<sub>D</sub>:{' '}
+                      </span>
+                      <strong className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {formatDisplayNumber(carbonMetrics.defectDistanceLdNm, 1)}{' '}
+                        nm
+                      </strong>
+                    </span>
+                    <span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        n<sub>D</sub>:{' '}
+                      </span>
+                      <strong className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {carbonMetrics.defectDensityNdCm2
+                          .toExponential(2)
+                          .replace('.', ',')}{' '}
+                        cm⁻²
+                      </strong>
+                    </span>
+                    {carbonMetrics.source === 'deconvolution' && (
+                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-sky-950/60 dark:text-sky-300">
+                        Deconvoluído
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Fórmula de Cançado et al. (Nano Lett., 2011) válida no regime
+                    de baixos defeitos (L<sub>D</sub> ≥ 10 nm).
+                  </p>
+                </div>
+              )}
+
+            {carbonMetrics.i2dIgRatio !== null && (
+              <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-2.5 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Indicador de Camadas — Bandas 2D / G
+                  </span>
+                  {carbonMetrics.grapheneLayerEstimate && (
+                    <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                      {carbonMetrics.grapheneLayerEstimate}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 tabular-nums text-xs">
+                  <span>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      I<sub>2D</sub>/I<sub>G</sub>:{' '}
+                    </span>
+                    <strong className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {formatDisplayNumber(carbonMetrics.i2dIgRatio, 3)}
+                    </strong>
+                  </span>
+                  {carbonMetrics.fwhm2dCm1 !== null && (
+                    <span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        FWHM<sub>2D</sub>:{' '}
+                      </span>
+                      <strong className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {formatDisplayNumber(carbonMetrics.fwhm2dCm1, 1)} cm⁻¹
+                      </strong>
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Interpretação qualitativa baseada em I<sub>2D</sub>/I
+                  <sub>G</sub> e largura da banda 2D (Ferrari et al., 2006).
+                </p>
+              </div>
+            )}
+          </div>
+        )}
 
       {effectiveComparison.length >= 2 && (
         <RamanBatchComparisonTable

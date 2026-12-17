@@ -23,6 +23,7 @@ import type { RamanResult } from '../../modules/raman/index.ts';
 import type { AxisLimits, LineWidthOption } from '../plot/types.ts';
 import { Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
+import { DECONV_COMPONENT_COLORS } from './RamanDeconvolutionPanel.tsx';
 
 export type RamanMultiSampleMode = 'overlay' | 'stacked';
 
@@ -40,6 +41,8 @@ export interface RamanPlotDisplayOptions {
   showRawCurve: boolean;
   showBaseline: boolean;
   showPeakMarkers: boolean;
+  showDeconvolution?: boolean;
+  showResiduals?: boolean;
   publicationMode: boolean;
   title: string;
   lineWidth: LineWidthOption;
@@ -52,6 +55,8 @@ export const DEFAULT_RAMAN_PLOT_OPTIONS: RamanPlotDisplayOptions = {
   showRawCurve: false,
   showBaseline: false,
   showPeakMarkers: true,
+  showDeconvolution: true,
+  showResiduals: true,
   publicationMode: false,
   title: '',
   lineWidth: 2,
@@ -102,6 +107,31 @@ function buildPolylinePath(
     started = true;
   }
   return d;
+}
+
+function buildAreaPath(
+  xs: readonly number[],
+  topYs: readonly number[],
+  baseYs: readonly number[],
+  xScale: (v: number) => number,
+  yScale: (v: number) => number,
+  yOffset = 0,
+): string {
+  if (xs.length < 2) return '';
+  let d = '';
+  for (let i = 0; i < xs.length; i += 1) {
+    const px = xScale(xs[i]);
+    const py = yScale(topYs[i] + baseYs[i] + yOffset);
+    if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+    d += i === 0 ? `M${px.toFixed(2)},${py.toFixed(2)}` : `L${px.toFixed(2)},${py.toFixed(2)}`;
+  }
+  for (let i = xs.length - 1; i >= 0; i -= 1) {
+    const px = xScale(xs[i]);
+    const py = yScale(baseYs[i] + yOffset);
+    if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+    d += `L${px.toFixed(2)},${py.toFixed(2)}`;
+  }
+  return d ? `${d}Z` : '';
 }
 
 function formatTickValue(value: number, span: number): string {
@@ -232,6 +262,13 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
       }
     };
 
+    const activeSeriesEntry = series.find((s) => s.isActive) ?? series[0] ?? null;
+    const activeDeconv = activeSeriesEntry?.result.deconvolution ?? null;
+    const showDeconv =
+      activeDeconv !== null && (options.showDeconvolution ?? true);
+    const showResidualPanel =
+      showDeconv && !isStacked && (options.showResiduals ?? true);
+
     const maxStackedChars = series.reduce(
       (m, s) => Math.max(m, truncateText(s.name, STACKED_LABEL_MAX_CHARS).length),
       8,
@@ -241,6 +278,12 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
       Math.max(130, Math.round(maxStackedChars * 6.3 + 26)),
     );
 
+    const RESIDUAL_GAP = 14;
+    const RESIDUAL_HEIGHT = 96;
+    const totalSvgHeight = showResidualPanel
+      ? SVG_HEIGHT + RESIDUAL_GAP + RESIDUAL_HEIGHT
+      : SVG_HEIGHT;
+
     const margin = {
       top: options.title.trim().length > 0 ? 32 : 20,
       right: isStacked ? stackedRightMargin : 22,
@@ -249,6 +292,7 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
     };
     const innerWidth = SVG_WIDTH - margin.left - margin.right;
     const innerHeight = SVG_HEIGHT - margin.top - margin.bottom;
+    const residualTop = innerHeight + RESIDUAL_GAP;
 
     const plotData = useMemo(() => {
       if (series.length === 0) return null;
@@ -403,6 +447,25 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
     const yScale = scaleLinear()
       .domain(finalDomains.yDomain)
       .range([innerHeight, 0]);
+
+    const residualDomain = useMemo(() => {
+      if (!activeDeconv || activeDeconv.residuals.length === 0) {
+        return [-1, 1] as [number, number];
+      }
+      let maxAbs = 0;
+      for (const r of activeDeconv.residuals) {
+        const a = Math.abs(r);
+        if (Number.isFinite(a) && a > maxAbs) maxAbs = a;
+      }
+      const lim = Math.max(maxAbs * 1.18, 1e-6);
+      return [-lim, lim] as [number, number];
+    }, [activeDeconv]);
+
+    const residualYScale = scaleLinear()
+      .domain(residualDomain)
+      .range([RESIDUAL_HEIGHT, 0]);
+    const residualYTicks = residualYScale.ticks(3);
+    const residualYSpan = residualDomain[1] - residualDomain[0];
 
     const xTicks = xScale.ticks(8);
     const yTicks = yScale.ticks(6);
@@ -602,6 +665,26 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
               }
               label="Grade"
             />
+            {activeDeconv && (
+              <>
+                <Switch
+                  checked={options.showDeconvolution ?? true}
+                  onChange={(checked) =>
+                    onChangeOptions({ ...options, showDeconvolution: checked })
+                  }
+                  label="Deconvolução"
+                />
+                {!isStacked && (
+                  <Switch
+                    checked={options.showResiduals ?? true}
+                    onChange={(checked) =>
+                      onChangeOptions({ ...options, showResiduals: checked })
+                    }
+                    label="Resíduos"
+                  />
+                )}
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -770,7 +853,7 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
               <div className="relative overflow-hidden rounded-md border border-slate-200 bg-white p-1.5 shadow-xs dark:border-slate-700/80">
                 <svg
                   ref={internalSvgRef}
-                  viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+                  viewBox={`0 0 ${SVG_WIDTH} ${totalSvgHeight}`}
                   className="h-auto w-full select-none"
                   role="img"
                   aria-label="Gráfico de Espectroscopia Raman"
@@ -780,13 +863,16 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
                     <clipPath id={clipId}>
                       <rect x={0} y={0} width={innerWidth} height={innerHeight} />
                     </clipPath>
+                    <clipPath id={`${clipId}-res`}>
+                      <rect x={0} y={0} width={innerWidth} height={RESIDUAL_HEIGHT} />
+                    </clipPath>
                   </defs>
 
                   <rect
                     x={0}
                     y={0}
                     width={SVG_WIDTH}
-                    height={SVG_HEIGHT}
+                    height={totalSvgHeight}
                     fill="#FFFFFF"
                   />
 
@@ -896,6 +982,65 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
                         />
                       ))}
 
+                      {/* Curvas individuais e envelope da deconvolução multi-pico */}
+                      {showDeconv && activeDeconv && activeCurveItem && (
+                        <g>
+                          {activeDeconv.components.map((comp, idx) => {
+                            const compColor =
+                              DECONV_COMPONENT_COLORS[
+                                idx % DECONV_COMPONENT_COLORS.length
+                              ];
+                            const compCurveWithBase = comp.curve.map(
+                              (v, i) => v + (activeDeconv.localBaselineCurve[i] ?? 0),
+                            );
+                            return (
+                              <g key={`deconv-comp-${comp.id}`}>
+                                <path
+                                  d={buildAreaPath(
+                                    activeDeconv.shiftCm1,
+                                    comp.curve,
+                                    activeDeconv.localBaselineCurve,
+                                    xScale,
+                                    yScale,
+                                    activeCurveItem.offset,
+                                  )}
+                                  fill={compColor}
+                                  fillOpacity={0.16}
+                                  stroke="none"
+                                />
+                                <path
+                                  d={buildPolylinePath(
+                                    activeDeconv.shiftCm1,
+                                    compCurveWithBase,
+                                    xScale,
+                                    yScale,
+                                    activeCurveItem.offset,
+                                  )}
+                                  fill="none"
+                                  stroke={compColor}
+                                  strokeWidth={1.35}
+                                  strokeOpacity={0.9}
+                                />
+                              </g>
+                            );
+                          })}
+                          {/* Curva envelope (soma ajustada) */}
+                          <path
+                            d={buildPolylinePath(
+                              activeDeconv.shiftCm1,
+                              activeDeconv.fittedEnvelope,
+                              xScale,
+                              yScale,
+                              activeCurveItem.offset,
+                            )}
+                            fill="none"
+                            stroke="#DC2626"
+                            strokeWidth={1.9}
+                            strokeDasharray="6,3"
+                          />
+                        </g>
+                      )}
+
                       {/* Marcadores dos picos detectados */}
                       {peakMarkers.map((m, idx) => (
                         <g key={`pk-${idx}`}>
@@ -981,23 +1126,145 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
                       strokeWidth={1.25}
                     />
 
-                    {/* Ticks do eixo X */}
-                    {xTicks.map((t) => {
-                      const px = xScale(t);
-                      return (
-                        <g key={`xt-${t}`} transform={`translate(${px}, ${innerHeight})`}>
-                          <line y1={0} y2={5} stroke={strokeAxis} strokeWidth={1.1} />
-                          <text
-                            y={18}
-                            textAnchor="middle"
-                            fontSize={10.5}
-                            fill={textMuted}
-                          >
-                            {formatTickValue(t, xSpan)}
-                          </text>
+                    {/* Ticks do eixo X (no gráfico principal apenas quando sem painel de resíduos) */}
+                    {!showResidualPanel &&
+                      xTicks.map((t) => {
+                        const px = xScale(t);
+                        return (
+                          <g key={`xt-${t}`} transform={`translate(${px}, ${innerHeight})`}>
+                            <line y1={0} y2={5} stroke={strokeAxis} strokeWidth={1.1} />
+                            <text
+                              y={18}
+                              textAnchor="middle"
+                              fontSize={10.5}
+                              fill={textMuted}
+                            >
+                              {formatTickValue(t, xSpan)}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                    {/* Subgráfico de resíduos (y_exp - y_fit) alinhado ao mesmo eixo X */}
+                    {showResidualPanel && activeDeconv && (
+                      <g transform={`translate(0, ${residualTop})`}>
+                        {/* Grade vertical alinhada */}
+                        {options.showGrid &&
+                          xTicks.map((t) => (
+                            <line
+                              key={`rgx-${t}`}
+                              x1={xScale(t)}
+                              x2={xScale(t)}
+                              y1={0}
+                              y2={RESIDUAL_HEIGHT}
+                              stroke={strokeGrid}
+                              strokeWidth={1}
+                              strokeDasharray="3,3"
+                            />
+                          ))}
+
+                        {/* Linha de referência em zero */}
+                        <line
+                          x1={0}
+                          x2={innerWidth}
+                          y1={residualYScale(0)}
+                          y2={residualYScale(0)}
+                          stroke="#94A3B8"
+                          strokeWidth={1}
+                          strokeDasharray="4,3"
+                        />
+
+                        {/* Curva de resíduos */}
+                        <g clipPath={`url(#${clipId}-res)`}>
+                          <path
+                            d={buildPolylinePath(
+                              activeDeconv.shiftCm1,
+                              activeDeconv.residuals,
+                              xScale,
+                              residualYScale,
+                            )}
+                            fill="none"
+                            stroke="#0F766E"
+                            strokeWidth={1.3}
+                          />
+                          {hoverData &&
+                            hoverData.px >= 0 &&
+                            hoverData.px <= innerWidth && (
+                              <line
+                                x1={hoverData.px}
+                                x2={hoverData.px}
+                                y1={0}
+                                y2={RESIDUAL_HEIGHT}
+                                stroke="#64748B"
+                                strokeWidth={1}
+                                strokeDasharray="3,3"
+                              />
+                            )}
                         </g>
-                      );
-                    })}
+
+                        {/* Moldura do subgráfico de resíduos */}
+                        <rect
+                          x={0}
+                          y={0}
+                          width={innerWidth}
+                          height={RESIDUAL_HEIGHT}
+                          fill="none"
+                          stroke={strokeAxis}
+                          strokeWidth={1.15}
+                        />
+
+                        {/* Ticks Y dos resíduos */}
+                        {residualYTicks.map((t) => {
+                          const py = residualYScale(t);
+                          return (
+                            <g key={`ryt-${t}`} transform={`translate(0, ${py})`}>
+                              <line x1={-4} x2={0} stroke={strokeAxis} strokeWidth={1} />
+                              <text
+                                x={-8}
+                                y={3.5}
+                                textAnchor="end"
+                                fontSize={9.5}
+                                fill={textMuted}
+                              >
+                                {formatTickValue(t, residualYSpan)}
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {/* Rótulo Y dos resíduos */}
+                        <text
+                          transform={`translate(-54, ${RESIDUAL_HEIGHT / 2}) rotate(-90)`}
+                          textAnchor="middle"
+                          fontSize={10.5}
+                          fontWeight={600}
+                          fill="#0F172A"
+                        >
+                          Resíduo
+                        </text>
+
+                        {/* Ticks X alinhados no rodapé dos resíduos */}
+                        {xTicks.map((t) => {
+                          const px = xScale(t);
+                          return (
+                            <g
+                              key={`rxt-${t}`}
+                              transform={`translate(${px}, ${RESIDUAL_HEIGHT})`}
+                            >
+                              <line y1={0} y2={5} stroke={strokeAxis} strokeWidth={1.1} />
+                              <text
+                                y={18}
+                                textAnchor="middle"
+                                fontSize={10.5}
+                                fill={textMuted}
+                              >
+                                {formatTickValue(t, xSpan)}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </g>
+                    )}
 
                     {/* Ticks do eixo Y */}
                     {!isStacked &&
@@ -1022,7 +1289,11 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
                     {/* Rótulo eixo X */}
                     <text
                       x={innerWidth / 2}
-                      y={innerHeight + 42}
+                      y={
+                        showResidualPanel
+                          ? residualTop + RESIDUAL_HEIGHT + 42
+                          : innerHeight + 42
+                      }
                       textAnchor="middle"
                       fontSize={12}
                       fontWeight={600}

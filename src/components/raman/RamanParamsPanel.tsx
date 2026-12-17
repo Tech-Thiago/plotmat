@@ -1,6 +1,8 @@
 import { ChevronDown, ChevronRight, CopyCheck, Sparkles } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import {
+  computeCalibrationOffsetCm1,
+  computeLaserEnergyEv,
   findClosestRamanPeak,
   type RamanBaselineMethod,
   type RamanNormalization,
@@ -35,6 +37,8 @@ const NORMALIZATION_OPTIONS: ReadonlyArray<{
   { value: 'none', label: 'Nenhuma' },
   { value: 'max', label: 'Máximo = 1' },
   { value: 'area', label: 'Área total = 1' },
+  { value: 'snv', label: 'SNV — (y − média) / DP' },
+  { value: 'reference_peak', label: 'Pico de referência = 1' },
 ];
 
 const LASER_PRESETS_NM = [514, 532, 633, 785] as const;
@@ -105,6 +109,27 @@ export function RamanParamsPanel({
   onApplyToAll,
 }: RamanParamsPanelProps) {
   const [ratioOpen, setRatioOpen] = useState(params.peakRatio.enabled);
+  const [calibRefCm1, setCalibRefCm1] = useState(520.5);
+  const [calibFeedback, setCalibFeedback] = useState<string | null>(null);
+
+  const laserEnergyEv = computeLaserEnergyEv(params.laserWavelengthNm);
+
+  const handleCalibrateToReference = (refCm1: number) => {
+    const nextOffset = computeCalibrationOffsetCm1(
+      detectedPeaks,
+      refCm1,
+      45,
+      params.shiftOffsetCm1,
+    );
+    if (nextOffset === null) {
+      setCalibFeedback(
+        `Nenhum pico detectado a até ±45 cm⁻¹ de ${formatDisplayNumber(refCm1, 1)} cm⁻¹.`,
+      );
+      return;
+    }
+    setCalibFeedback(null);
+    onChangeParams({ ...params, shiftOffsetCm1: nextOffset });
+  };
 
   const normalizedRange = params.shiftRange
     ? ([
@@ -166,8 +191,10 @@ export function RamanParamsPanel({
               <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
                 Laser de excitação (nm)
               </span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Usado em L_a (Cançado)
+              <span className="tabular-nums text-[11px] font-medium text-blue-700 dark:text-sky-400">
+                {laserEnergyEv !== null
+                  ? `E_L = ${formatDisplayNumber(laserEnergyEv, 2)} eV`
+                  : 'Usado em L_a / L_D'}
               </span>
             </div>
             <div className="mb-2 flex flex-wrap gap-1.5">
@@ -206,6 +233,70 @@ export function RamanParamsPanel({
               }
               className="w-full"
             />
+          </div>
+
+          {/* Calibração de Eixo X (Offset de referência) */}
+          <div className="rounded-md border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-[#1A2234]/50">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                Calibração eixo X (Δx cm⁻¹)
+              </span>
+              {Math.abs(params.shiftOffsetCm1) > 1e-6 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalibFeedback(null);
+                    onChangeParams({ ...params, shiftOffsetCm1: 0 });
+                  }}
+                  className="text-[11px] font-medium text-amber-700 hover:underline dark:text-amber-400"
+                >
+                  Zerar
+                </button>
+              )}
+            </div>
+            <DecimalInput
+              value={params.shiftOffsetCm1}
+              decimals={2}
+              placeholder="0,00"
+              onValueChange={(v) => {
+                setCalibFeedback(null);
+                onChangeParams({ ...params, shiftOffsetCm1: v });
+              }}
+              onClear={() => {
+                setCalibFeedback(null);
+                onChangeParams({ ...params, shiftOffsetCm1: 0 });
+              }}
+              className="w-full"
+            />
+            <button
+              type="button"
+              onClick={() => handleCalibrateToReference(520.5)}
+              className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-700 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:border-sky-500/50 dark:hover:bg-slate-800 dark:hover:text-sky-300"
+            >
+              <Sparkles className="h-3 w-3" aria-hidden="true" />
+              Calibrar pelo Silício (520,5 cm⁻¹)
+            </button>
+            <div className="mt-2 flex items-center gap-1.5">
+              <DecimalInput
+                value={calibRefCm1}
+                decimals={1}
+                placeholder="Ref. cm⁻¹"
+                onValueChange={(v) => setCalibRefCm1(v)}
+                className="w-full"
+              />
+              <button
+                type="button"
+                onClick={() => handleCalibrateToReference(calibRefCm1)}
+                className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Alinhar
+              </button>
+            </div>
+            {calibFeedback && (
+              <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+                {calibFeedback}
+              </p>
+            )}
           </div>
 
           {/* Faixa opcional de deslocamento Raman */}
@@ -507,6 +598,56 @@ export function RamanParamsPanel({
               ))}
             </select>
           </label>
+
+          {params.normalization === 'reference_peak' && (
+            <div className="space-y-2 rounded-md border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-[#1A2234]/50">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                    Pico alvo (cm⁻¹)
+                  </span>
+                  <DecimalInput
+                    value={params.referencePeakTargetCm1}
+                    decimals={1}
+                    onValueChange={(v) =>
+                      onChangeParams({ ...params, referencePeakTargetCm1: v })
+                    }
+                    className="w-full"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                    Tolerância (±cm⁻¹)
+                  </span>
+                  <DecimalInput
+                    value={params.referencePeakToleranceCm1}
+                    decimals={0}
+                    onValueChange={(v) =>
+                      onChangeParams({
+                        ...params,
+                        referencePeakToleranceCm1: Math.max(2, v),
+                      })
+                    }
+                    className="w-full"
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeParams({
+                    ...params,
+                    referencePeakTargetCm1: 1585,
+                    referencePeakToleranceCm1: 40,
+                  })
+                }
+                className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                Usar Banda G (~1585 cm⁻¹)
+              </button>
+            </div>
+          )}
         </div>
       </CollapsibleCard>
 

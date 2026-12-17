@@ -2,14 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { trapezoidalIntegral } from '../../core/math/integration.ts';
 import {
   buildRamanComparisonTableData,
+  buildRamanCsvMetadataHeader,
+  buildRamanDeconvolutionCsv,
+  buildRamanMaterialsMethodsText,
   buildRamanPeaksTableData,
   buildRamanSummaryTableData,
+  computeCalibrationOffsetCm1,
+  computeCancadoDefectMetrics,
   computeCancadoLaNm,
+  computeLaserEnergyEv,
   computeRaman,
   computeRamanAslsBaseline,
   computeRamanLinearBaseline,
   computeRamanPolyAnchorBaseline,
   defaultRamanParams,
+  evalPseudoVoigt,
   RAMAN_BATCH_PRESETS,
   RAMAN_SAMPLE_PRESETS,
   ramanModule,
@@ -539,5 +546,265 @@ describe('Módulo de Espectroscopia Raman', () => {
     // Com a ancoragem na base local (~250), a FWHM deve ficar próxima de 40 cm⁻¹ (e não inflada > 200 cm⁻¹)
     expect(peak2D!.fwhmCm1).toBeGreaterThan(36);
     expect(peak2D!.fwhmCm1).toBeLessThan(44);
+  });
+
+  it("deconvolui duas Lorentzianas sobrepostas (G em 1585 cm⁻¹ e ombro D' em 1622 cm⁻¹) com precisão e R² > 0,99", () => {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let x = 1400; x <= 1800; x += 2) {
+      xs.push(x);
+      ys.push(
+        lorentzian(x, 1585, 34, 1200) + lorentzian(x, 1622, 22, 420),
+      );
+    }
+
+    const res = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys },
+      {
+        baselineMethod: 'none',
+        deconvolution: {
+          enabled: true,
+          fitMinCm1: 1450,
+          fitMaxCm1: 1750,
+          defaultProfile: 'lorentzian',
+          localBaseline: 'none',
+          maxIterations: 100,
+          peaks: [
+            {
+              id: 'g-seed',
+              label: 'G',
+              centerCm1: 1580,
+              fwhmCm1: 40,
+              profile: 'lorentzian',
+            },
+            {
+              id: 'dp-seed',
+              label: "D'",
+              centerCm1: 1626,
+              fwhmCm1: 28,
+              profile: 'lorentzian',
+            },
+          ],
+          useForPeakRatio: true,
+        },
+      },
+    );
+
+    expect(res.deconvolution).not.toBeNull();
+    const d = res.deconvolution!;
+    expect(d.converged).toBe(true);
+    expect(d.r2).toBeGreaterThan(0.99);
+    expect(d.components.length).toBe(2);
+    expect(Math.abs(d.components[0].centerCm1 - 1585)).toBeLessThanOrEqual(2);
+    expect(Math.abs(d.components[1].centerCm1 - 1622)).toBeLessThanOrEqual(2);
+    expect(d.residuals.length).toBe(d.shiftCm1.length);
+  });
+
+  it('ajusta componente Pseudo-Voigt recuperando η ∈ [0, 1] e área analítica consistente com a integral numérica', () => {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    const trueEta = 0.65;
+    for (let x = 1100; x <= 1900; x += 2) {
+      xs.push(x);
+      ys.push(evalPseudoVoigt(x, 900, 1500, 40, trueEta));
+    }
+
+    const res = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys },
+      {
+        baselineMethod: 'none',
+        deconvolution: {
+          enabled: true,
+          fitMinCm1: 1100,
+          fitMaxCm1: 1900,
+          defaultProfile: 'pseudo_voigt',
+          localBaseline: 'none',
+          maxIterations: 100,
+          peaks: [
+            {
+              id: 'pv-1',
+              label: 'Pico PV',
+              centerCm1: 1495,
+              fwhmCm1: 50,
+              profile: 'pseudo_voigt',
+              eta: 0.3,
+            },
+          ],
+          useForPeakRatio: false,
+        },
+      },
+    );
+
+    expect(res.deconvolution).not.toBeNull();
+    const d = res.deconvolution!;
+    expect(d.converged).toBe(true);
+    expect(d.r2).toBeGreaterThan(0.999);
+    const comp = d.components[0];
+    expect(comp.eta).toBeGreaterThanOrEqual(0);
+    expect(comp.eta).toBeLessThanOrEqual(1);
+    expect(comp.eta).toBeCloseTo(trueEta, 1);
+
+    // Integral numérica ampla sobre a componente deve ficar próxima à área analítica exata
+    const numArea = trapezoidalIntegral(d.shiftCm1, comp.curve);
+    expect(Math.abs(numArea - comp.area) / comp.area).toBeLessThan(0.05);
+  });
+
+  it('calibra o eixo X deslocando espectro de Si de 518,0 para 520,5 cm⁻¹', () => {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let x = 300; x <= 750; x += 1) {
+      xs.push(x);
+      ys.push(lorentzian(x, 518.0, 12, 2000));
+    }
+
+    const uncalibrated = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys },
+      { baselineMethod: 'none' },
+    );
+    expect(uncalibrated.mainPeak?.shiftCm1).toBeCloseTo(518.0, 1);
+
+    const offset = computeCalibrationOffsetCm1(uncalibrated.peaks, 520.5, 40, 0);
+    expect(offset).not.toBeNull();
+    expect(offset!).toBeCloseTo(2.5, 1);
+
+    const calibrated = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys },
+      { baselineMethod: 'none', shiftOffsetCm1: offset! },
+    );
+    expect(calibrated.mainPeak?.shiftCm1).toBeCloseTo(520.5, 1);
+  });
+
+  it('aplica normalização SNV (média ~0, DP ~1) e normalização por pico de referência (= 1 no pico alvo)', () => {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let x = 1000; x <= 2000; x += 2) {
+      xs.push(x);
+      ys.push(gaussian(x, 1350, 50, 1600) + gaussian(x, 1585, 40, 1000));
+    }
+
+    const resSnv = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys },
+      { baselineMethod: 'none', normalization: 'snv' },
+    );
+    const n = resSnv.processedIntensity.length;
+    const mean = resSnv.processedIntensity.reduce((a, b) => a + b, 0) / n;
+    const variance =
+      resSnv.processedIntensity.reduce((a, v) => a + (v - mean) ** 2, 0) / n;
+    expect(mean).toBeCloseTo(0, 5);
+    expect(Math.sqrt(variance)).toBeCloseTo(1, 5);
+
+    const resRef = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys },
+      {
+        baselineMethod: 'none',
+        normalization: 'reference_peak',
+        referencePeakTargetCm1: 1585,
+        referencePeakToleranceCm1: 30,
+      },
+    );
+    const idxG = resRef.shiftCm1.indexOf(1586);
+    const idxGExact = resRef.shiftCm1.findIndex((v) => Math.abs(v - 1585) <= 1.5);
+    expect(resRef.processedIntensity[idxGExact >= 0 ? idxGExact : idxG]).toBeCloseTo(
+      1,
+      2,
+    );
+    const peakD = resRef.peaks.find((p) => Math.abs(p.shiftCm1 - 1350) < 5);
+    expect(peakD?.intensity).toBeCloseTo(1.6, 1);
+  });
+
+  it('calcula E_L (eV), L_D e n_D (Cançado 2011) para 532 nm e razão I_D/I_G conhecida', () => {
+    expect(computeLaserEnergyEv(532)).toBeCloseTo(1239.84193 / 532, 4);
+
+    const ratio = 0.5;
+    const lambda4 = Math.pow(532, 4);
+    const expectedLd = Math.sqrt((1.8e-9 * lambda4) / ratio);
+    const expectedNd = (1.8e22 / lambda4) * ratio;
+
+    const metrics = computeCancadoDefectMetrics(532, ratio);
+    expect(metrics).not.toBeNull();
+    expect(metrics!.defectDistanceLdNm).toBeCloseTo(expectedLd, 3);
+    expect(metrics!.defectDensityNdCm2).toBeCloseTo(expectedNd, 1);
+    expect(metrics!.isLowDefectRegime).toBe(true);
+
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let x = 1100; x <= 2900; x += 2) {
+      xs.push(x);
+      ys.push(
+        gaussian(x, 1350, 45, 500) +
+          gaussian(x, 1585, 35, 1000) +
+          gaussian(x, 2690, 32, 2400),
+      );
+    }
+
+    const res = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys },
+      { baselineMethod: 'none', laserWavelengthNm: 532 },
+    );
+    expect(res.laserEnergyEv).toBeCloseTo(2.3305, 3);
+    expect(res.carbonMetrics?.defectDistanceLdNm).toBeCloseTo(expectedLd, 0);
+    expect(res.carbonMetrics?.defectDensityNdCm2).toBeCloseTo(expectedNd, -8);
+    expect(res.carbonMetrics?.i2dIgRatio).toBeCloseTo(2.4, 1);
+    expect(res.carbonMetrics?.grapheneLayerEstimate).toContain('Monocamada');
+  });
+
+  it('gera cabeçalho de metadados CSV, CSV da deconvolução e texto de Materiais e Métodos', () => {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let x = 1100; x <= 1800; x += 4) {
+      xs.push(x);
+      ys.push(lorentzian(x, 1350, 60, 900) + lorentzian(x, 1585, 45, 1000));
+    }
+
+    const res = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys, sampleName: 'Grafeno-RGO' },
+      {
+        laserWavelengthNm: 532,
+        shiftOffsetCm1: 1.5,
+        despiking: { enabled: true, zThreshold: 7 },
+        smoothing: { enabled: true, windowSize: 7, polyOrder: 2 },
+        baselineMethod: 'asls',
+        aslsLambdaExp: 6,
+        aslsP: 0.001,
+        normalization: 'max',
+        deconvolution: {
+          enabled: true,
+          fitMinCm1: 1200,
+          fitMaxCm1: 1700,
+          defaultProfile: 'lorentzian',
+          localBaseline: 'none',
+          peaks: [
+            { id: 'd', label: 'D', centerCm1: 1350, fwhmCm1: 60, profile: 'lorentzian' },
+            { id: 'g', label: 'G', centerCm1: 1585, fwhmCm1: 45, profile: 'lorentzian' },
+          ],
+          useForPeakRatio: true,
+        },
+      },
+    );
+
+    const header = buildRamanCsvMetadataHeader('Grafeno-RGO', res, 'en-US');
+    expect(header.every((line) => line.startsWith('# '))).toBe(true);
+    const joinedHeader = header.join('\n');
+    expect(joinedHeader).toContain('532.0 nm');
+    expect(joinedHeader).toContain('eV');
+    expect(joinedHeader).toContain('+1.50 cm^-1');
+    expect(joinedHeader).toContain('Whitaker-Hayes');
+    expect(joinedHeader).toContain('AsLS');
+    expect(joinedHeader).toContain('Savitzky-Golay');
+    expect(joinedHeader).toContain('Deconvolucao multi-pico');
+
+    const deconvCsv = buildRamanDeconvolutionCsv('Grafeno-RGO', res, 'en-US');
+    expect(deconvCsv).not.toBeNull();
+    expect(deconvCsv!).toContain(
+      'raman_shift_cm1,experimental,fit_envelope,residual,peak_1,peak_2',
+    );
+
+    const methodsText = buildRamanMaterialsMethodsText('Grafeno-RGO', res);
+    expect(methodsText).toContain('Grafeno-RGO');
+    expect(methodsText).toContain('532 nm');
+    expect(methodsText).toContain('AsLS');
+    expect(methodsText).toContain('Levenberg–Marquardt');
+    expect(methodsText).toContain('Savitzky–Golay');
+    expect(methodsText).toContain('Whitaker–Hayes');
   });
 });

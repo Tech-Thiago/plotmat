@@ -19,6 +19,9 @@ import {
 } from '../../core/export/index.ts';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback.ts';
 import {
+  buildRamanCsvMetadataHeader,
+  buildRamanDeconvolutionCsv,
+  buildRamanMaterialsMethodsText,
   buildRamanPeaksTableData,
   buildRamanSummaryTableData,
   type RamanResult,
@@ -74,7 +77,7 @@ export function RamanExportPanel({
   } | null>(null);
 
   const { copiedKey, copyWithKey } = useCopyFeedback<
-    'tsv' | 'latex' | 'summary-tsv'
+    'tsv' | 'latex' | 'summary-tsv' | 'methods'
   >(2000);
 
   const preset = DIMENSION_PRESETS[presetIdx] ?? DIMENSION_PRESETS[2];
@@ -150,7 +153,8 @@ export function RamanExportPanel({
             'Processed intensity',
           ].join(sep);
 
-    const lines = [header];
+    const metaLines = buildRamanCsvMetadataHeader(sampleName, result, csvLocale);
+    const lines = [...metaLines, header];
     for (let i = 0; i < result.pointCount; i += 1) {
       lines.push(
         [
@@ -200,7 +204,8 @@ export function RamanExportPanel({
             'Suggested assignment',
           ].join(sep);
 
-    const lines = [header];
+    const metaLines = buildRamanCsvMetadataHeader(sampleName, result, csvLocale);
+    const lines = [...metaLines, header];
     result.peaks.forEach((p, idx) => {
       const assignment = p.suggestedAssignments
         .slice(0, 2)
@@ -264,6 +269,17 @@ export function RamanExportPanel({
     setFeedback({
       type: 'success',
       message: 'CSV da tabela de picos Raman exportado.',
+    });
+  };
+
+  const handleExportDeconvolutionCsv = () => {
+    const content = buildRamanDeconvolutionCsv(sampleName, result, csvLocale);
+    if (!content) return;
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
+    triggerBlobDownload(blob, `${baseName}_deconvolucao_raman.csv`);
+    setFeedback({
+      type: 'success',
+      message: 'CSV completo da deconvolução multi-pico exportado.',
     });
   };
 
@@ -428,6 +444,17 @@ export function RamanExportPanel({
               />
               CSV Tabela de Picos
             </button>
+
+            {result.deconvolution && (
+              <button
+                type="button"
+                onClick={handleExportDeconvolutionCsv}
+                className="inline-flex items-center gap-1.5 rounded-md border border-teal-300 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-300 dark:hover:bg-teal-900/50"
+              >
+                <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+                CSV Deconvolução
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2 border-t border-slate-200/80 pt-3 dark:border-slate-800">
@@ -507,6 +534,34 @@ export function RamanExportPanel({
                 <>
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Copiar Resumo (λ / L_a)</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                void copyWithKey(
+                  'methods',
+                  buildRamanMaterialsMethodsText(sampleName, result),
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-900/50"
+            >
+              {copiedKey === 'methods' ? (
+                <>
+                  <Check
+                    className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
+                  <span className="text-emerald-700 dark:text-emerald-300">
+                    Copiado!
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Copiar Materiais e Métodos</span>
                 </>
               )}
             </button>

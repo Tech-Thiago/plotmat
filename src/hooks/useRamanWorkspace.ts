@@ -35,14 +35,18 @@ import {
 interface RamanWorkspaceBridgeSnapshot {
   visibleComparisonItems: readonly RamanComparisonItem[];
   activeSpecimenId: string | null;
+  activeParams: ResolvedRamanParams | null;
   selectRatioPeak: ((slot: 1 | 2, shiftCm1: number, label?: string) => void) | null;
+  updateActiveParams: ((next: ResolvedRamanParams) => void) | null;
 }
 
 const bridgeListeners = new Set<() => void>();
 let bridgeSnapshot: RamanWorkspaceBridgeSnapshot = {
   visibleComparisonItems: [],
   activeSpecimenId: null,
+  activeParams: null,
   selectRatioPeak: null,
+  updateActiveParams: null,
 };
 
 function publishBridgeSnapshot(next: RamanWorkspaceBridgeSnapshot) {
@@ -103,6 +107,10 @@ function cloneRamanParams(params: ResolvedRamanParams): ResolvedRamanParams {
     despiking: { ...params.despiking },
     smoothing: { ...params.smoothing },
     peakRatio: { ...params.peakRatio },
+    deconvolution: {
+      ...params.deconvolution,
+      peaks: params.deconvolution.peaks.map((p) => ({ ...p })),
+    },
   };
 }
 
@@ -127,6 +135,13 @@ function resolveWithDefaults(override?: Partial<RamanParams>): ResolvedRamanPara
     peakRatio: {
       ...defaultRamanParams.peakRatio,
       ...(override?.peakRatio ?? {}),
+    },
+    deconvolution: {
+      ...defaultRamanParams.deconvolution,
+      ...(override?.deconvolution ?? {}),
+      peaks:
+        override?.deconvolution?.peaks?.map((p) => ({ ...p })) ??
+        defaultRamanParams.deconvolution.peaks.map((p) => ({ ...p })),
     },
   });
 }
@@ -705,13 +720,30 @@ export function useRamanWorkspace() {
     [specimens],
   );
 
+  const updateActiveParams = useCallback(
+    (nextParams: ResolvedRamanParams) => {
+      const targetId = activeSpecimen?.id ?? null;
+      if (!targetId) return;
+      updateSpecimenParams(targetId, nextParams);
+    },
+    [activeSpecimen?.id, updateSpecimenParams],
+  );
+
   useEffect(() => {
     publishBridgeSnapshot({
       visibleComparisonItems,
       activeSpecimenId: activeSpecimen?.id ?? null,
+      activeParams: activeSpecimen?.params ?? null,
       selectRatioPeak: selectRatioPeakForActive,
+      updateActiveParams,
     });
-  }, [visibleComparisonItems, activeSpecimen?.id, selectRatioPeakForActive]);
+  }, [
+    visibleComparisonItems,
+    activeSpecimen?.id,
+    activeSpecimen?.params,
+    selectRatioPeakForActive,
+    updateActiveParams,
+  ]);
 
   return {
     specimens,
