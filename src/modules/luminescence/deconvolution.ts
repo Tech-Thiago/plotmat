@@ -534,13 +534,17 @@ export function fitLuminescenceDeconvolution(
     }),
   );
 
+  // Converte inclinação da coordenada normalizada u para unidade física (u.a. / nm)
+  const physicalSlope =
+    params.localBaseline === 'linear' ? b1 / (xSpan * 0.5) : 0;
+
   return {
     fitMinNm: xs[0],
     fitMaxNm: xs[nPts - 1],
     defaultProfile: params.defaultProfile,
     localBaseline: params.localBaseline,
     baselineIntercept: b0,
-    baselineSlope: b1,
+    baselineSlope: physicalSlope,
     wavelengthNm: xs,
     experimental: ys,
     fittedEnvelope: pred,

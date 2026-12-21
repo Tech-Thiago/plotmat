@@ -317,21 +317,19 @@ export function stripKa2Rachinger(
   }
 
   const out = new Array<number>(n);
-  const lambdaRatio = lambda2Angstrom / lambda1Angstrom;
+  const invLambdaRatio = lambda1Angstrom / lambda2Angstrom;
 
   for (let i = 0; i < n; i += 1) {
     const twoTheta = twoThetaDeg[i];
     const thetaRad = (twoTheta * 0.5) * DEG_TO_RAD;
-    const sinTheta2 = lambdaRatio * Math.sin(thetaRad);
-    let deltaTwoTheta = 0;
-    if (sinTheta2 < 1 && sinTheta2 > 0) {
-      deltaTwoTheta = 2 * Math.asin(sinTheta2) * RAD_TO_DEG - twoTheta;
+    const sinTheta1 = invLambdaRatio * Math.sin(thetaRad);
+    let i1Prev = 0;
+    if (sinTheta1 > 0 && sinTheta1 <= 1) {
+      const twoTheta1 = 2 * Math.asin(sinTheta1) * RAD_TO_DEG;
+      if (twoTheta - twoTheta1 > 1e-9) {
+        i1Prev = interpolateHistoryLinear(twoThetaDeg, out, i, twoTheta1);
+      }
     }
-    const targetAngle = twoTheta - deltaTwoTheta;
-    const i1Prev =
-      deltaTwoTheta > 1e-9
-        ? interpolateHistoryLinear(twoThetaDeg, out, i, targetAngle)
-        : 0;
     out[i] = Math.max(0, intensityNet[i] - ratio * i1Prev);
   }
 
@@ -969,11 +967,18 @@ function fitLocalPeakProfile(
 
   if (xs.length >= minParamNeeded) {
     const ampInit = Math.max(1e-9, intensityCorrected[peakIdx] - b0Init);
+    const maxShift = Math.max(0.5 * direct.fwhmDeg, 2 * medianStepDeg);
+    let x0Min = Math.max(xs[0], peakAngle - maxShift);
+    let x0Max = Math.min(xs[xs.length - 1], peakAngle + maxShift);
+    if (x0Min > x0Max) {
+      x0Min = Math.min(peakAngle, xs[0]);
+      x0Max = Math.max(peakAngle, xs[xs.length - 1]);
+    }
     const bounds = {
       ampMin: 0.1 * ampInit,
       ampMax: 3.0 * Math.max(ampInit, maxWinY - minWinY),
-      x0Min: Math.max(xs[0], peakAngle - Math.max(0.5 * direct.fwhmDeg, 2 * medianStepDeg)),
-      x0Max: Math.min(xs[xs.length - 1], peakAngle + Math.max(0.5 * direct.fwhmDeg, 2 * medianStepDeg)),
+      x0Min,
+      x0Max,
       fwhmMin: Math.max(1e-4, 0.15 * medianStepDeg),
       fwhmMax: Math.max(direct.fwhmDeg * 2, 1.5 * winSpan),
       b0Min:
@@ -1511,9 +1516,16 @@ function fitPeakClusterProfile(
         k < m - 1 ? 0.5 * (angle + rightNeighbor) : xs[xs.length - 1];
       const maxShift = Math.max(0.45 * estW, 2 * medianStepDeg);
 
+      let x0Min = Math.max(midLeft + 0.01, angle - maxShift);
+      let x0Max = Math.min(midRight - 0.01, angle + maxShift);
+      if (x0Min > x0Max) {
+        x0Min = Math.min(angle, midLeft);
+        x0Max = Math.max(angle, midRight);
+      }
+
       initialComps.push({
         amp: ampInit,
-        x0: estCenter,
+        x0: Math.min(x0Max, Math.max(x0Min, estCenter)),
         fwhm: estW,
         eta: fixedEta ?? 0.4,
       });
@@ -1521,8 +1533,8 @@ function fitPeakClusterProfile(
       compBounds.push({
         ampMin: 0.05 * ampInit,
         ampMax: 3.0 * maxWinAmp,
-        x0Min: Math.max(midLeft + 0.01, angle - maxShift),
-        x0Max: Math.min(midRight - 0.01, angle + maxShift),
+        x0Min,
+        x0Max,
         fwhmMin: Math.max(1e-4, 0.15 * medianStepDeg),
         fwhmMax: Math.min(3.5, Math.max(estW * 2.5, 1.2 * winSpan)),
       });
@@ -2044,6 +2056,12 @@ export function computeXrd(input: XrdInput, params?: XrdParams): XrdResult {
         code: 'XRD_KA2_STRIPPED',
         level: 'info',
         message: `Contribuição Kα₂ (λ₂ = ${ka2Lambda.toFixed(5).replace('.', ',')} Å, razão 0,50) removida pelo método de Rachinger.`,
+      });
+    } else {
+      warnings.push({
+        code: 'XRD_KA2_STRIP_IGNORED',
+        level: 'info',
+        message: `Remoção de Kα₂ (Rachinger) ignorada porque a radiação selecionada (${wavelengthInfo.label}) não possui comprimento de onda Kα₂ definido.`,
       });
     }
   }

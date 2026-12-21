@@ -37,6 +37,13 @@ export const UVVIS_METHODOLOGY: MethodologyDoc = {
         'Ajuste linear na borda de absorção com extrapolação da reta y = m(hν) + b até y = 0, fornecendo E_g = −b / m.',
     },
     {
+      name: 'Correção de Linha de Base no Gráfico de Tauc (Makuła et al., 2018)',
+      expressionText: 'E_g = (b_2 - b_1) / (m_1 - m_2); y_int = m_1 * E_g + b_1',
+      latex: 'y_{\\text{borda}}(h\\nu) = m_1\\,h\\nu + b_1, \\quad y_{\\text{base}}(h\\nu) = m_2\\,h\\nu + b_2 \\implies E_g = \\frac{b_2 - b_1}{m_1 - m_2}',
+      description:
+        'Para semicondutores modificados, dopados ou com absorção sub-band-gap, o band gap é obtido pela interseção entre o ajuste linear da borda de absorção (m₁, b₁) e o ajuste linear da linha de base abaixo da borda (m₂, b₂), evitando subestimação artificial de E_g.',
+    },
+    {
       name: 'Propagação de Incerteza do Band Gap (E_g)',
       expressionText: 'sigma_Eg = (s_r / |m|) * sqrt(1/n + (E_g - mean_x)^2 / S_xx)',
       latex: '\\sigma_{E_g} = \\frac{s_r}{|m|}\\sqrt{\\frac{1}{n} + \\frac{(E_g - \\bar{x})^2}{S_{xx}}}',

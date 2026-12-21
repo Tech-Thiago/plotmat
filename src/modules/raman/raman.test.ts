@@ -807,4 +807,71 @@ describe('Módulo de Espectroscopia Raman', () => {
     expect(methodsText).toContain('Savitzky–Golay');
     expect(methodsText).toContain('Whitaker–Hayes');
   });
+
+  it('preserva I_1/I_2, I_D/I_G, I_2D/I_G, L_a, L_D e n_D sob normalização SNV usando espectro pré-SNV e hc/e CODATA 2018', () => {
+    expect(computeLaserEnergyEv(532)).toBeCloseTo(1239.841984 / 532, 8);
+
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let x = 1000; x <= 3000; x += 2) {
+      xs.push(x);
+      ys.push(
+        gaussian(x, 1350, 50, 600) +
+          gaussian(x, 1585, 40, 1000) +
+          gaussian(x, 2690, 35, 1800),
+      );
+    }
+
+    const common = {
+      baselineMethod: 'none' as const,
+      laserWavelengthNm: 532,
+      peakRatio: {
+        enabled: true,
+        peak1TargetCm1: 1350,
+        peak2TargetCm1: 1585,
+        toleranceCm1: 40,
+        peak1Label: 'D',
+        peak2Label: 'G',
+      },
+    };
+
+    const resNone = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys },
+      { ...common, normalization: 'none' },
+    );
+    const resSnv = computeRaman(
+      { rawShiftCm1: xs, rawIntensity: ys },
+      { ...common, normalization: 'snv' },
+    );
+
+    expect(
+      resSnv.warnings.some(
+        (w) => w.code === 'RAMAN_SNV_RATIOS_PRE_SNV' && w.level === 'info',
+      ),
+    ).toBe(true);
+    expect(resSnv.peakRatio!.intensityRatio!).toBeCloseTo(
+      resNone.peakRatio!.intensityRatio!,
+      6,
+    );
+    expect(resSnv.carbonMetrics!.idIgRatio!).toBeCloseTo(
+      resNone.carbonMetrics!.idIgRatio!,
+      6,
+    );
+    expect(resSnv.carbonMetrics!.i2dIgRatio!).toBeCloseTo(
+      resNone.carbonMetrics!.i2dIgRatio!,
+      6,
+    );
+    expect(resSnv.carbonMetrics!.crystalliteSizeLaNm!).toBeCloseTo(
+      resNone.carbonMetrics!.crystalliteSizeLaNm!,
+      6,
+    );
+    expect(resSnv.carbonMetrics!.defectDistanceLdNm!).toBeCloseTo(
+      resNone.carbonMetrics!.defectDistanceLdNm!,
+      6,
+    );
+    expect(resSnv.carbonMetrics!.defectDensityNdCm2!).toBeCloseTo(
+      resNone.carbonMetrics!.defectDensityNdCm2!,
+      2,
+    );
+  });
 });

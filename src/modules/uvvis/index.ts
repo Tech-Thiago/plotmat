@@ -7,6 +7,14 @@ import {
 } from './compute.ts';
 import { UVVIS_METHODOLOGY, uvvisMethodology } from './methodology.ts';
 import {
+  buildUvVisBatchTableData,
+  buildUvVisCsvMetadataHeader,
+  buildUvVisMaterialsMethodsText,
+  buildUvVisProcessedCsv,
+  buildUvVisSingleTableData,
+  buildUvVisTableData,
+} from './tableAdapters.ts';
+import {
   UVVIS_SAMPLE_PRESETS,
   UVVIS_ZNO_BATCH_PRESETS,
   type UvVisSamplePreset,
@@ -49,6 +57,12 @@ export const uvvisModule: TechniqueModule<
 };
 
 export {
+  buildUvVisBatchTableData,
+  buildUvVisCsvMetadataHeader,
+  buildUvVisMaterialsMethodsText,
+  buildUvVisProcessedCsv,
+  buildUvVisSingleTableData,
+  buildUvVisTableData,
   computeUvVis,
   computeUvVisBatchSummary,
   defaultUvVisParams,

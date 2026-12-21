@@ -46,7 +46,10 @@ import {
   type TmaDtaSamplePreset,
 } from './modules/tmadta/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
-import type { UvVisSamplePreset } from './modules/uvvis/index.ts';
+import {
+  uvvisMethodology,
+  type UvVisSamplePreset,
+} from './modules/uvvis/index.ts';
 import {
   xrdMethodology,
   type XrdSamplePreset,
@@ -135,6 +138,7 @@ import {
   UvVisParamsPanel,
   UvVisResultsPanel,
 } from './components/uvvis/index.ts';
+import { UvVisExportPanel } from './components/uvvis/UvVisExportPanel.tsx';
 import {
   DEFAULT_XRD_PLOT_OPTIONS,
   XrdExportPanel,
@@ -173,6 +177,7 @@ type FtirBottomTabId = 'bands' | 'export' | 'methodology';
 type RamanBottomTabId = 'peaks' | 'export' | 'methodology';
 type LuminescenceBottomTabId = 'details' | 'export' | 'methodology';
 type TmaDtaBottomTabId = 'details' | 'export' | 'methodology';
+type UvVisBottomTabId = 'details' | 'export' | 'methodology';
 type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
 interface SidebarSectionProps {
@@ -261,6 +266,20 @@ function buildExportMetaForSpecimen(specimen: SpecimenSession): ExportMeta {
   };
 }
 
+const DEFAULT_TENSILE_DISPLAY_OPTIONS: PlotDisplayOptions = {
+  strainUnit: 'mm/mm',
+  showGrid: true,
+  showRawCurve: true,
+  showOffsetLine: true,
+  showUtsMarker: true,
+  showFractureMarker: true,
+  showDataPoints: false,
+  showElasticInset: false,
+  insetPosition: 'bottom-right',
+  showTrueCurve: false,
+  showHollomonFit: false,
+};
+
 export function App() {
   const { isDark, toggleTheme } = useTheme();
   const techniques = useMemo(() => listTechniques(), []);
@@ -277,6 +296,7 @@ export function App() {
   const [standardsModalOpen, setStandardsModalOpen] = useState(false);
 
   const svgRef = useRef<SVGSVGElement>(null);
+  const uvvisSvgRef = useRef<SVGSVGElement>(null);
   const xrdSvgRef = useRef<SVGSVGElement>(null);
   const ftirSvgRef = useRef<SVGSVGElement>(null);
   const ramanSvgRef = useRef<SVGSVGElement>(null);
@@ -301,6 +321,8 @@ export function App() {
     ...DEFAULT_UVVIS_PLOT_CONFIG,
     axisLimits: { ...DEFAULT_UVVIS_PLOT_CONFIG.axisLimits },
   }));
+  const [uvvisActiveTab, setUvVisActiveTab] =
+    useState<UvVisBottomTabId>('details');
 
   const xrdWorkspace = useXrdWorkspace();
   const [xrdPlotOptions, setXrdPlotOptions] = useState<XrdPlotDisplayOptions>(
@@ -378,19 +400,9 @@ export function App() {
                 ? thermalWorkspace.specimens.length
                 : specimens.length;
 
-  const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>({
-    strainUnit: 'mm/mm',
-    showGrid: true,
-    showRawCurve: true,
-    showOffsetLine: true,
-    showUtsMarker: true,
-    showFractureMarker: true,
-    showDataPoints: false,
-    showElasticInset: false,
-    insetPosition: 'bottom-right',
-    showTrueCurve: false,
-    showHollomonFit: false,
-  });
+  const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>(() => ({
+    ...DEFAULT_TENSILE_DISPLAY_OPTIONS,
+  }));
   const [publicationConfig, setPublicationConfig] =
     useState<ExportFigureConfig>(DEFAULT_PUBLICATION_CONFIG);
   const [finePublicationConfig, setFinePublicationConfig] =
@@ -412,6 +424,7 @@ export function App() {
         axisLimits: { ...DEFAULT_UVVIS_PLOT_CONFIG.axisLimits },
       });
       setUvVisViewMode('spectrum');
+      setUvVisActiveTab('details');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -483,6 +496,7 @@ export function App() {
     }
 
     workspace.clearAllSpecimens();
+    setDisplayOptions({ ...DEFAULT_TENSILE_DISPLAY_OPTIONS });
     setFinePublicationConfig({
       ...DEFAULT_PUBLICATION_PLOT_CONFIG,
       axisLimits: { ...DEFAULT_PUBLICATION_PLOT_CONFIG.axisLimits },
@@ -1191,7 +1205,7 @@ export function App() {
       </header>
 
       {/* Conteúdo principal */}
-      <main className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
+      <main key={selectedTechniqueId} className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
         {isTmaDta ? (
           !tmadtaWorkspace.activeSpecimen ? (
             <WelcomeLanding
@@ -1406,8 +1420,23 @@ export function App() {
                 <TmaDtaPlotSvg
                   ref={tmadtaSvgRef}
                   series={tmadtaPlotSeries}
-                  options={tmadtaPlotOptions}
-                  onChangeOptions={setTmaDtaPlotOptions}
+                  options={{
+                    ...tmadtaPlotOptions,
+                    showDiffCteSubplot: tmadtaWorkspace.activeSpecimen.params.showDiffCte,
+                  }}
+                  onChangeOptions={(nextOpts) => {
+                    setTmaDtaPlotOptions(nextOpts);
+                    const active = tmadtaWorkspace.activeSpecimen;
+                    if (
+                      active &&
+                      nextOpts.showDiffCteSubplot !== active.params.showDiffCte
+                    ) {
+                      tmadtaWorkspace.updateSpecimenParams(active.id, {
+                        ...active.params,
+                        showDiffCte: nextOpts.showDiffCteSubplot,
+                      });
+                    }
+                  }}
                   activeSampleName={tmadtaWorkspace.activeSpecimen.name}
                 />
 
@@ -1728,8 +1757,23 @@ export function App() {
                 <LuminescencePlotSvg
                   ref={luminescenceSvgRef}
                   series={luminescencePlotSeries}
-                  options={luminescencePlotOptions}
-                  onChangeOptions={setLuminescencePlotOptions}
+                  options={{
+                    ...luminescencePlotOptions,
+                    lifetimeLogY: luminescenceWorkspace.activeSpecimen.params.logScaleY,
+                  }}
+                  onChangeOptions={(nextOpts) => {
+                    setLuminescencePlotOptions(nextOpts);
+                    const active = luminescenceWorkspace.activeSpecimen;
+                    if (
+                      active &&
+                      nextOpts.lifetimeLogY !== active.params.logScaleY
+                    ) {
+                      luminescenceWorkspace.updateSpecimenParams(active.id, {
+                        ...active.params,
+                        logScaleY: nextOpts.lifetimeLogY,
+                      });
+                    }
+                  }}
                   activeSampleName={luminescenceWorkspace.activeSpecimen.name}
                 />
 
@@ -3014,6 +3058,7 @@ export function App() {
 
               <div className="min-w-0 space-y-3.5">
                 <UvVisPlot
+                  ref={uvvisSvgRef}
                   series={uvvisPlotSeries}
                   viewMode={uvvisViewMode}
                   onChangeViewMode={setUvVisViewMode}
@@ -3022,17 +3067,79 @@ export function App() {
                   activeSampleName={uvvisWorkspace.activeSpecimen.name}
                 />
 
-                <UvVisResultsPanel
-                  sampleName={uvvisWorkspace.activeSpecimen.name}
-                  params={uvvisWorkspace.activeSpecimen.params}
-                  result={uvvisWorkspace.activeSpecimen.result}
-                  parserWarnings={
-                    uvvisWorkspace.activeSpecimen.parsedTable.warnings
-                  }
-                  computeError={uvvisWorkspace.activeSpecimen.computeError}
-                  batchItems={uvvisWorkspace.visibleBatchItems}
-                  batchSummary={uvvisWorkspace.batchSummary}
-                />
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Espectroscopia UV-Vis"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        { id: 'details', label: 'Resultados & Diagnóstico' },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = uvvisActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setUvVisActiveTab(tab.id)}
+                          className={`-mb-px border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                            active
+                              ? 'border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-300'
+                              : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {uvvisActiveTab === 'details' && (
+                      <UvVisResultsPanel
+                        sampleName={uvvisWorkspace.activeSpecimen.name}
+                        params={uvvisWorkspace.activeSpecimen.params}
+                        result={uvvisWorkspace.activeSpecimen.result}
+                        parserWarnings={
+                          uvvisWorkspace.activeSpecimen.parsedTable.warnings
+                        }
+                        computeError={uvvisWorkspace.activeSpecimen.computeError}
+                        batchItems={uvvisWorkspace.visibleBatchItems}
+                        batchSummary={uvvisWorkspace.batchSummary}
+                      />
+                    )}
+
+                    {uvvisActiveTab === 'export' &&
+                      uvvisWorkspace.activeSpecimen.result && (
+                        <UvVisExportPanel
+                          svgRef={uvvisSvgRef}
+                          sampleName={uvvisWorkspace.activeSpecimen.name}
+                          params={uvvisWorkspace.activeSpecimen.params}
+                          result={uvvisWorkspace.activeSpecimen.result}
+                          viewMode={uvvisViewMode}
+                          title={uvvisPlotConfig.title}
+                          onChangeTitle={(nextTitle) =>
+                            setUvVisPlotConfig((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                          batchItems={uvvisWorkspace.visibleBatchItems}
+                          batchSummary={uvvisWorkspace.batchSummary}
+                        />
+                      )}
+
+                    {uvvisActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={uvvisMethodology} />
+                    )}
+                  </div>
+                </section>
               </div>
             </div>
           )

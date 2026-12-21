@@ -5,11 +5,19 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
-import { useId, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   exportPngFile,
   exportSvgFile,
   sanitizeFileNameBase,
+  type ExportDpi,
 } from '../../core/export/index.ts';
 import type { UvVisComputeResult } from '../../modules/uvvis/index.ts';
 import { AppSelect, Switch } from '../ui/index.ts';
@@ -144,23 +152,28 @@ function truncateText(text: string, maxChars: number): string {
 
 /**
  * Gráfico SVG científico de publicação para Espectroscopia UV-Vis e Tauc Plot,
- * com exportação direta vetorial (SVG) e rasterizada (PNG 300 DPI).
+ * com exportação direta vetorial (SVG) e rasterizada (PNG 300 e 600 DPI).
  */
-export function UvVisPlot({
-  series,
-  viewMode,
-  onChangeViewMode,
-  config,
-  onChangeConfig,
-  activeSampleName,
-}: UvVisPlotProps) {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const clipId = useId();
-  const insetClipId = useId();
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [spectrumYMode, setSpectrumYMode] =
-    useState<UvVisSpectrumYAxisMode>('signal');
-  const [isExportingPng, setIsExportingPng] = useState(false);
+export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
+  function UvVisPlot(
+    {
+      series,
+      viewMode,
+      onChangeViewMode,
+      config,
+      onChangeConfig,
+      activeSampleName,
+    },
+    ref,
+  ) {
+    const svgRef = useRef<SVGSVGElement>(null);
+    useImperativeHandle(ref, () => svgRef.current!, []);
+    const clipId = useId();
+    const insetClipId = useId();
+    const [drawerOpen, setDrawerOpen] = useState(false);
+    const [spectrumYMode, setSpectrumYMode] =
+      useState<UvVisSpectrumYAxisMode>('signal');
+    const [exportingDpi, setExportingDpi] = useState<ExportDpi | null>(null);
 
   const canShowTransmittance = useMemo(
     () =>
@@ -232,9 +245,9 @@ export function UvVisPlot({
     });
   };
 
-  const handleExportPng = async () => {
-    if (!svgRef.current || isExportingPng) return;
-    setIsExportingPng(true);
+  const handleExportPng = async (dpi: ExportDpi) => {
+    if (!svgRef.current || exportingDpi !== null) return;
+    setExportingDpi(dpi);
     try {
       const base = sanitizeFileNameBase(
         activeSampleName || (series.length > 1 ? 'espectro_uvvis_lote' : 'espectro_uvvis'),
@@ -243,11 +256,11 @@ export function UvVisPlot({
       await exportPngFile(svgRef.current, {
         widthMm: EXPORT_WIDTH_MM,
         heightMm: EXPORT_HEIGHT_MM,
-        dpi: 300,
-        fileName: `${base}${suffix}_300dpi.png`,
+        dpi,
+        fileName: `${base}${suffix}_${dpi}dpi.png`,
       });
     } finally {
-      setIsExportingPng(false);
+      setExportingDpi(null);
     }
   };
 
@@ -747,13 +760,24 @@ export function UvVisPlot({
 
             <button
               type="button"
-              disabled={!plotData || isExportingPng}
-              onClick={() => void handleExportPng()}
+              disabled={!plotData || exportingDpi !== null}
+              onClick={() => void handleExportPng(300)}
               title="Exportar figura PNG em alta resolução (300 DPI)"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{exportingDpi === 300 ? 'Gerando…' : 'PNG 300 DPI'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!plotData || exportingDpi !== null}
+              onClick={() => void handleExportPng(600)}
+              title="Exportar figura PNG padrão publicação (600 DPI)"
               className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/80 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
             >
               <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{isExportingPng ? 'Gerando…' : 'PNG (300 DPI)'}</span>
+              <span>{exportingDpi === 600 ? 'Gerando…' : 'PNG 600 DPI'}</span>
             </button>
           </div>
         </div>
@@ -1504,4 +1528,4 @@ export function UvVisPlot({
       </div>
     </section>
   );
-}
+});

@@ -331,7 +331,7 @@ function computeTga(
       });
       massPct = [...rawSignal];
     } else {
-      initialMassMg = rawSignal[0];
+      initialMassMg = m0Candidate;
       finalMassMg = rawSignal[n - 1];
       massPct = rawSignal.map((v) => (v / m0Candidate) * 100);
     }

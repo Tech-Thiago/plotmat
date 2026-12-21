@@ -300,4 +300,75 @@ describe('Módulo de Espectroscopia de Luminescência', () => {
       expect(methods.length).toBeGreaterThan(80);
     }
   });
+
+  it('converte baselineSlope da deconvolução para unidade física (u.a./nm)', () => {
+    const trueSlope = 2.5; // u.a. / nm
+    const trueInterceptAtMid = 150;
+    const fitMin = 500;
+    const fitMax = 600;
+    const xMid = 0.5 * (fitMin + fitMax);
+
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let wl = fitMin; wl <= fitMax; wl += 1) {
+      const base = trueInterceptAtMid + trueSlope * (wl - xMid);
+      const peak = evalGaussianNm(wl, 800, 550, 18);
+      xs.push(wl);
+      ys.push(base + peak);
+    }
+
+    const res = computeLuminescence(
+      { rawX: xs, rawY: ys },
+      {
+        mode: 'spectrum',
+        baselineMethod: 'none',
+        clampNegativeAfterBaseline: false,
+        deconvolution: {
+          enabled: true,
+          fitMinNm: fitMin,
+          fitMaxNm: fitMax,
+          defaultProfile: 'gaussian',
+          localBaseline: 'linear',
+          maxIterations: 120,
+          peaks: [
+            { id: 'p1', label: 'B1', centerNm: 549, fwhmNm: 20, profile: 'gaussian' },
+          ],
+        },
+      },
+    );
+
+    const deconv = res.spectrum!.deconvolution!;
+    expect(deconv).not.toBeNull();
+    expect(deconv.r2).toBeGreaterThan(0.999);
+    expect(deconv.baselineSlope).toBeCloseTo(trueSlope, 2);
+  });
+
+  it('descarta picos de termoluminescência com T <= 0 K sem gerar E_a de Urbach negativo', () => {
+    const tempsK: number[] = [];
+    const ints: number[] = [];
+    // Um pico espúrio em T = -20 K (não físico) e um pico válido em T = 400 K
+    for (let t = -60; t <= 480; t += 2) {
+      const badPeak = evalGaussianNm(t, 900, -20, 16);
+      const goodPeak = evalGaussianNm(t, 1000, 400, 24);
+      tempsK.push(t);
+      ints.push(badPeak + goodPeak);
+    }
+
+    const res = computeLuminescence(
+      { rawX: tempsK, rawY: ints },
+      {
+        mode: 'thermoluminescence',
+        temperatureUnit: 'K',
+        tlBaselineMethod: 'none',
+      },
+    );
+
+    expect(
+      res.warnings.some((w) => w.code === 'TL_NON_POSITIVE_KELVIN'),
+    ).toBe(true);
+    const tl = res.thermoluminescence!;
+    expect(tl.peaks).toHaveLength(1);
+    expect(tl.peaks[0].tmK).toBeCloseTo(400, 0);
+    expect(tl.peaks.every((p) => p.tmK > 0 && p.eaUrbachEv > 0)).toBe(true);
+  });
 });

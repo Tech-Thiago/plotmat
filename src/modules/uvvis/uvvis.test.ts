@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { buildLatexTable, buildTsvTable } from '../../core/export/index.ts';
 import { parseTabularData } from '../../core/parser/index.ts';
 import {
+  buildUvVisBatchTableData,
+  buildUvVisCsvMetadataHeader,
+  buildUvVisMaterialsMethodsText,
+  buildUvVisProcessedCsv,
+  buildUvVisSingleTableData,
   computeUvVis,
   computeUvVisBatchSummary,
   defaultUvVisParams,
@@ -417,5 +423,90 @@ describe('modules/uvvis — motor científico UV-Vis e Tauc Plot', () => {
     );
     expect(sgWarning).toBeDefined();
     expect(sgWarning?.severity).toBe('warning');
+  });
+
+  it('12. gera CSV com cabeçalho # (E_g e R²), tabelas TSV/LaTeX (amostra única e lote), Materiais e Métodos e fórmulas de Makuła (2018)', () => {
+    const { wavelengthNm, absorbance } = generateExactDirectTaucSpectrum(
+      3.25,
+      4.0,
+      200,
+      800,
+      2,
+    );
+    const params = {
+      ...defaultUvVisParams,
+      thicknessCm: 1.0,
+      taucFitRangeEv: [3.35, 3.85] as [number, number],
+    };
+    const res1 = computeUvVis(wavelengthNm, absorbance, params);
+
+    // 1. CSV com cabeçalho de metadados (#) contendo E_g e R²
+    const metaPt = buildUvVisCsvMetadataHeader('ZnO Filme', params, res1, 'pt-BR');
+    expect(metaPt.every((line) => line.startsWith('# '))).toBe(true);
+    const joinedMeta = metaPt.join('\n');
+    expect(joinedMeta).toContain('E_g');
+    expect(joinedMeta).toContain('R²');
+    expect(joinedMeta).toContain('ZnO Filme');
+
+    const csvPt = buildUvVisProcessedCsv('ZnO Filme', params, res1, 'pt-BR');
+    expect(csvPt.startsWith('\uFEFF# ')).toBe(true);
+    expect(csvPt).toContain('Comprimento de onda (nm);Energia hν (eV);Sinal processado;Tauc Y');
+    expect(csvPt).not.toContain('undefined');
+    expect(csvPt).not.toContain('NaN');
+
+    const csvEn = buildUvVisProcessedCsv('ZnO Filme', params, res1, 'en-US');
+    expect(csvEn.startsWith('# ')).toBe(true);
+    expect(csvEn).toContain('Wavelength (nm),Photon energy (eV),Processed signal,Tauc Y');
+
+    // 2. Tabelas TSV e LaTeX para amostra única
+    const singleTable = buildUvVisSingleTableData('ZnO Filme', params, res1);
+    const singleTsv = buildTsvTable(singleTable);
+    const singleLatex = buildLatexTable(singleTable);
+    expect(singleTsv).toContain('E_g');
+    expect(singleTsv).not.toContain('undefined');
+    expect(singleTsv).not.toContain('NaN');
+    expect(singleLatex).toContain('\\begin{table}');
+    expect(singleLatex).toContain('\\toprule');
+    expect(singleLatex).toContain('$\\pm$');
+    expect(singleLatex).toContain('$\\lambda$');
+    expect(singleLatex).not.toContain('undefined');
+    expect(singleLatex).not.toContain('NaN');
+
+    // 3. Tabelas TSV e LaTeX para lote (>= 2 amostras)
+    const spec2 = generateExactDirectTaucSpectrum(3.15, 3.8, 200, 800, 2);
+    const res2 = computeUvVis(spec2.wavelengthNm, spec2.absorbance, params);
+    const batchItems = [
+      { id: 's1', name: 'ZnO_400C', result: res1 },
+      { id: 's2', name: 'ZnO_600C', result: res2 },
+    ];
+    const batchSummary = computeUvVisBatchSummary(batchItems);
+    const batchTable = buildUvVisBatchTableData(batchItems, batchSummary);
+    const batchTsv = buildTsvTable(batchTable);
+    const batchLatex = buildLatexTable(batchTable);
+    expect(batchTsv).toContain('Média ± DP (n − 1)');
+    expect(batchTsv).toContain('CV (%)');
+    expect(batchTsv).not.toContain('undefined');
+    expect(batchTsv).not.toContain('NaN');
+    expect(batchLatex).toContain('\\label{tab:uvvis-lote}');
+    expect(batchLatex).toContain('ZnO\\_400C');
+    expect(batchLatex).toContain('$\\pm$');
+    expect(batchLatex).not.toContain('undefined');
+    expect(batchLatex).not.toContain('NaN');
+
+    // 4. Texto de Materiais e Métodos em português
+    const methods = buildUvVisMaterialsMethodsText('ZnO Filme', params, res1);
+    expect(methods).toContain('PlotMat');
+    expect(methods).toContain('ZnO Filme');
+    expect(methods).toContain('Tauc');
+    expect(methods).toContain('E_g =');
+    expect(methods).toContain('R² =');
+
+    // 5. Fórmulas de Makuła (2018) documentadas em UVVIS_METHODOLOGY
+    const makulaFormula = UVVIS_METHODOLOGY.formulas.find((f) =>
+      f.name.includes('Makuła'),
+    );
+    expect(makulaFormula).toBeDefined();
+    expect(makulaFormula!.expressionText).toContain('E_g = (b_2 - b_1) / (m_1 - m_2)');
+    expect(makulaFormula!.latex).toContain('\\frac{b_2 - b_1}{m_1 - m_2}');
   });
 });

@@ -641,7 +641,7 @@ export function computeRamanAslsBaseline(
 }
 
 /**
- * Calcula a energia de excitação do laser `E_L (eV) = 1239,84193 / lambda_nm`.
+ * Calcula a energia de excitação do laser `E_L (eV) = 1239,841984 / lambda_nm` (CODATA 2018).
  */
 export function computeLaserEnergyEv(
   laserWavelengthNm: number | null | undefined,
@@ -654,7 +654,7 @@ export function computeLaserEnergyEv(
   ) {
     return null;
   }
-  return 1239.84193 / laserWavelengthNm;
+  return 1239.841984 / laserWavelengthNm;
 }
 
 /**
@@ -1381,13 +1381,34 @@ export function computeRaman(
 
   const laserEnergyEv = computeLaserEnergyEv(resolvedParams.laserWavelengthNm);
 
+  // Quando SNV está ativo, o deslocamento de média (I - μ)/σ altera o zero de referência;
+  // razões de bandas e métricas de carbono são avaliadas no espectro corrigido pré-SNV.
+  const isSnv = resolvedParams.normalization === 'snv';
+  const ratioPeaks = isSnv
+    ? detectRamanPeaks(shiftCm1, baselineCorrected, smoothedIntensity, {
+        ...resolvedParams,
+        normalization: 'none',
+      }).peaks
+    : peaks;
+  const ratioDeconvolution =
+    isSnv &&
+    resolvedParams.deconvolution.enabled &&
+    resolvedParams.deconvolution.useForPeakRatio
+      ? fitRamanDeconvolution(
+          shiftCm1,
+          baselineCorrected,
+          resolvedParams.deconvolution,
+          ratioPeaks,
+        )
+      : deconvolution;
+
   // 6. Cálculo opcional de razão entre dois picos selecionados (ex.: I_D / I_G), L_a (2006) e L_D / n_D (2011)
   let peakRatio: RamanPeakRatioResult | null = null;
   const canUseDeconvForRatio =
-    deconvolution !== null &&
-    deconvolution.converged &&
+    ratioDeconvolution !== null &&
+    ratioDeconvolution.converged &&
     resolvedParams.deconvolution.useForPeakRatio &&
-    deconvolution.components.length >= 2;
+    ratioDeconvolution.components.length >= 2;
 
   if (resolvedParams.peakRatio.enabled) {
     const {
@@ -1398,8 +1419,8 @@ export function computeRaman(
       peak2Label,
     } = resolvedParams.peakRatio;
 
-    const peak1 = findClosestRamanPeak(peaks, peak1TargetCm1, toleranceCm1);
-    const peak2 = findClosestRamanPeak(peaks, peak2TargetCm1, toleranceCm1);
+    const peak1 = findClosestRamanPeak(ratioPeaks, peak1TargetCm1, toleranceCm1);
+    const peak2 = findClosestRamanPeak(ratioPeaks, peak2TargetCm1, toleranceCm1);
 
     let source: 'peaks' | 'deconvolution' = 'peaks';
     let intensityRatio: number | null =
@@ -1411,14 +1432,14 @@ export function computeRaman(
     let pos1Cm1 = peak1?.shiftCm1 ?? null;
     let pos2Cm1 = peak2?.shiftCm1 ?? null;
 
-    if (canUseDeconvForRatio && deconvolution) {
+    if (canUseDeconvForRatio && ratioDeconvolution) {
       const comp1 = findClosestDeconvComponent(
-        deconvolution.components,
+        ratioDeconvolution.components,
         peak1TargetCm1,
         toleranceCm1,
       );
       const comp2 = findClosestDeconvComponent(
-        deconvolution.components,
+        ratioDeconvolution.components,
         peak2TargetCm1,
         toleranceCm1,
       );
@@ -1501,9 +1522,9 @@ export function computeRaman(
     let fwhm2dCm1: number | null = null;
 
     // Prioriza componentes deconvoluídas para D/G quando disponíveis e ativas
-    if (canUseDeconvForRatio && deconvolution) {
-      const compD = findClosestDeconvComponent(deconvolution.components, 1350, 50);
-      const compG = findClosestDeconvComponent(deconvolution.components, 1585, 45);
+    if (canUseDeconvForRatio && ratioDeconvolution) {
+      const compD = findClosestDeconvComponent(ratioDeconvolution.components, 1350, 50);
+      const compG = findClosestDeconvComponent(ratioDeconvolution.components, 1585, 45);
       if (compD && compG && compG.amplitude > 1e-12) {
         idIgRatio = compD.amplitude / compG.amplitude;
         carbonSource = 'deconvolution';
@@ -1511,9 +1532,9 @@ export function computeRaman(
     }
 
     // Fallback para picos detectados (ou razão D/G já computada)
-    const detectedD = findClosestRamanPeak(peaks, 1350, 50);
-    const detectedG = findClosestRamanPeak(peaks, 1585, 45);
-    const detected2D = findClosestRamanPeak(peaks, 2690, 90);
+    const detectedD = findClosestRamanPeak(ratioPeaks, 1350, 50);
+    const detectedG = findClosestRamanPeak(ratioPeaks, 1585, 45);
+    const detected2D = findClosestRamanPeak(ratioPeaks, 2690, 90);
 
     if (idIgRatio === null && detectedD && detectedG && detectedG.intensity > 1e-12) {
       idIgRatio = detectedD.intensity / detectedG.intensity;
@@ -1550,6 +1571,15 @@ export function computeRaman(
             : null,
       };
     }
+  }
+
+  if (isSnv && (peakRatio !== null || carbonMetrics !== null)) {
+    warnings.push({
+      level: 'info',
+      code: 'RAMAN_SNV_RATIOS_PRE_SNV',
+      message:
+        'A normalização SNV centra o espectro em zero ((I − μ)/σ) e desloca o nível de referência das intensidades; as razões de bandas (I₁/I₂, I_D/I_G, I_2D/I_G) e as métricas de carbono (L_a, L_D, n_D) foram calculadas sobre o espectro corrigido de linha de base (pré-SNV).',
+    });
   }
 
   return {

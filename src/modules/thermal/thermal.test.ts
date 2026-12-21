@@ -512,4 +512,32 @@ describe('modules/thermal — Etapa 1 (Motor de Cálculo TGA / DSC)', () => {
     expect(resExoUp.dsc!.peaks.some((p) => p.type === 'exothermic')).toBe(true);
     expect(resExoUp.dsc!.peaks.some((p) => p.type === 'endothermic')).toBe(true);
   });
+
+  it('8. TGA em mg com rawSignal[0] <= 0 usa m0Candidate positivo como initialMassMg e evita massLossMg <= 0', () => {
+    const tempC = buildGrid(30, 700, 2);
+    const massMg = tempC.map((T, idx) => {
+      if (idx === 0) return -0.25; // artefato inicial de tara <= 0
+      return 2.0 + 8.0 / (1 + Math.exp((T - 400) / 10));
+    });
+    const maxY = Math.max(...massMg);
+
+    const res = computeThermal(
+      { rawTemperature: tempC, rawSignal: massMg },
+      { mode: 'tga', massUnit: 'mg' },
+    );
+
+    const tga = res.tga!;
+    expect(tga.detectedMassUnit).toBe('mg');
+    expect(tga.initialMassMg).toBeCloseTo(maxY, 9);
+    expect(tga.initialMassMg as number).toBeGreaterThan(0);
+    expect(tga.steps.length).toBeGreaterThanOrEqual(1);
+    for (const step of tga.steps) {
+      expect(step.massLossMg).not.toBeNull();
+      expect(step.massLossMg as number).toBeGreaterThan(0);
+      expect(step.massLossMg as number).toBeCloseTo(
+        (step.massLossPct / 100) * (tga.initialMassMg as number),
+        6,
+      );
+    }
+  });
 });

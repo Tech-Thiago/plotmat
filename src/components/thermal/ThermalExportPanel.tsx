@@ -80,7 +80,9 @@ export function ThermalExportPanel({
   const { copiedKey, copyWithKey } = useCopyFeedback<'tsv' | 'latex'>(2000);
 
   const preset = DIMENSION_PRESETS[presetIdx] ?? DIMENSION_PRESETS[2];
-  const pixelDims = computePixelDimensions(preset.widthMm, preset.heightMm, dpi);
+  const pixelDims300 = computePixelDimensions(preset.widthMm, preset.heightMm, 300);
+  const pixelDims600 = computePixelDimensions(preset.widthMm, preset.heightMm, 600);
+  const pixelDims = dpi === 300 ? pixelDims300 : pixelDims600;
   const baseName = sanitizeFileNameBase(sampleName, `analise_${result.mode}`);
 
   const handleExportSvg = () => {
@@ -389,8 +391,8 @@ export function ThermalExportPanel({
                 onChange={(e) => setDpi(Number(e.target.value) as ExportDpi)}
                 className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#111827] dark:text-slate-100 dark:focus:border-sky-400"
               >
-                <option value={300}>300 DPI ({pixelDims.widthPx}×{pixelDims.heightPx} px)</option>
-                <option value={600}>600 DPI ({computePixelDimensions(preset.widthMm, preset.heightMm, 600).widthPx}×{computePixelDimensions(preset.widthMm, preset.heightMm, 600).heightPx} px)</option>
+                <option value={300}>300 DPI ({pixelDims300.widthPx}×{pixelDims300.heightPx} px)</option>
+                <option value={600}>600 DPI ({pixelDims600.widthPx}×{pixelDims600.heightPx} px)</option>
               </AppSelect>
             </label>
           </div>

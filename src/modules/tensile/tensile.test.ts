@@ -564,4 +564,53 @@ describe('modules/tensile — Bloco 2 (Física Avançada)', () => {
       ),
     ).toBe(true);
   });
+
+  it('trata séries curtas (5 pontos e 4 pontos) com Savitzky-Golay ativo sem lançar exceção', () => {
+    // 5 pontos + SG com windowSize = 11 > n: ajusta para janela 5 e conclui normalmente
+    const res5 = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: [0, 0.0005, 0.001, 0.0015, 0.002],
+        rawY: [0, 100, 200, 300, 400],
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.002],
+        smoothing: { enabled: true, windowSize: 11, polyOrder: 2 },
+      },
+    );
+    expect(res5.youngsModulusGPa).toBeCloseTo(200, 4);
+    expect(
+      res5.warnings.some(
+        (w) => w.level === 'info' && w.code === 'SG_WINDOW_ADJUSTED',
+      ),
+    ).toBe(true);
+
+    // 4 pontos (< 5) + SG ativo: pula suavização sem lançar exceção e emite aviso informativo
+    const rawY4 = [0, 100, 200, 300];
+    const res4 = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: [0, 0.0005, 0.001, 0.0015],
+        rawY: rawY4,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.0015],
+        smoothing: { enabled: true, windowSize: 7, polyOrder: 2 },
+      },
+    );
+    expect(res4.youngsModulusGPa).toBeCloseTo(200, 4);
+    expect(res4.processedSeries.y).toEqual(rawY4);
+    expect(
+      res4.warnings.some(
+        (w) =>
+          w.level === 'info' && w.code === 'SG_SMOOTHING_SKIPPED_SHORT_SERIES',
+      ),
+    ).toBe(true);
+  });
 });

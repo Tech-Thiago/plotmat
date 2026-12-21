@@ -42,9 +42,9 @@ export const XRD_RADIATION_INFO: Record<
     label: 'Co Kα (1,78897 Å)',
   },
   Mo_Ka: {
-    wavelengthAngstrom: 0.71073,
+    wavelengthAngstrom: 0.7093,
     ka2WavelengthAngstrom: 0.71359,
-    label: 'Mo Kα (0,71073 Å)',
+    label: 'Mo Kα₁ (0,70930 Å)',
   },
   Cr_Ka: {
     wavelengthAngstrom: 2.2897,

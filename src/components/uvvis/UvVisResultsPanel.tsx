@@ -10,6 +10,9 @@ import {
 import type { AnalysisWarning } from '../../core/types/index.ts';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback.ts';
 import {
+  buildUvVisBatchTableData,
+  buildUvVisProcessedCsv,
+  buildUvVisSingleTableData,
   getTaucTransitionInfo,
   type UvVisBatchItem,
   type UvVisBatchSummary,
@@ -53,7 +56,9 @@ export function UvVisResultsPanel({
   batchItems,
   batchSummary,
 }: UvVisResultsPanelProps) {
-  const { copiedKey, copyWithKey } = useCopyFeedback<'tsv' | 'latex'>(2000);
+  const { copiedKey, copyWithKey } = useCopyFeedback<
+    'tsv' | 'latex' | 'single-tsv' | 'single-latex'
+  >(2000);
   const [showAllPeaks, setShowAllPeaks] = useState(false);
 
   const combinedWarnings: AnalysisWarning[] = [
@@ -76,59 +81,7 @@ export function UvVisResultsPanel({
 
   const buildBatchTableData = (): ScientificTableData | null => {
     if (!batchSummary || batchItems.length < 2) return null;
-
-    const rows = batchItems.map((item) => [
-      item.name,
-      item.result.tauc ? formatDisplayNumber(item.result.tauc.bandGapEv, 3) : '—',
-      item.result.tauc ? formatDisplayNumber(item.result.tauc.r2, 4) : '—',
-      item.result.lambdaMaxNm !== null
-        ? formatDisplayNumber(item.result.lambdaMaxNm, 1)
-        : '—',
-      item.result.peakValue !== null
-        ? formatDisplayNumber(item.result.peakValue, 4)
-        : '—',
-    ]);
-
-    rows.push([
-      'Média ± DP (n − 1)',
-      formatMeanStd(batchSummary.bandGapEv.mean, batchSummary.bandGapEv.sampleStdDev, 3),
-      '—',
-      formatMeanStd(
-        batchSummary.lambdaMaxNm.mean,
-        batchSummary.lambdaMaxNm.sampleStdDev,
-        1,
-      ),
-      formatMeanStd(
-        batchSummary.peakValue.mean,
-        batchSummary.peakValue.sampleStdDev,
-        4,
-      ),
-    ]);
-
-    rows.push([
-      'CV (%)',
-      batchSummary.bandGapEv.cvPercent !== null
-        ? `${formatDisplayNumber(batchSummary.bandGapEv.cvPercent, 2)} %`
-        : '—',
-      '—',
-      batchSummary.lambdaMaxNm.cvPercent !== null
-        ? `${formatDisplayNumber(batchSummary.lambdaMaxNm.cvPercent, 2)} %`
-        : '—',
-      batchSummary.peakValue.cvPercent !== null
-        ? `${formatDisplayNumber(batchSummary.peakValue.cvPercent, 2)} %`
-        : '—',
-    ]);
-
-    return {
-      caption: 'Resultados comparativos de Espectroscopia UV-Vis e Tauc Plot',
-      label: 'tab:uvvis_lote',
-      headers: ['Amostra', 'Eg (eV)', 'R² (Tauc)', 'λ_max (nm)', 'Pico (u.a.)'],
-      alignments: ['l', 'r', 'r', 'r', 'r'],
-      rows,
-      notes: [
-        'Desvio-padrão amostral calculado com denominador n − 1.',
-      ],
-    };
+    return buildUvVisBatchTableData(batchItems, batchSummary);
   };
 
   const tauc = result?.tauc ?? null;
@@ -136,22 +89,8 @@ export function UvVisResultsPanel({
 
   const handleExportProcessedCsv = () => {
     if (!result || result.pointCount === 0) return;
-    const formatCsvNum = (val: number) => String(val).replace('.', ',');
-    const lines = [
-      'Comprimento de onda (nm);Energia (eV);Sinal processado;Tauc Y',
-    ];
-    for (let i = 0; i < result.pointCount; i += 1) {
-      lines.push(
-        [
-          formatCsvNum(result.wavelengthNm[i]),
-          formatCsvNum(result.energyEv[i]),
-          formatCsvNum(result.signalY[i]),
-          formatCsvNum(result.taucY[i]),
-        ].join(';'),
-      );
-    }
-    const bomCsv = `\uFEFF${lines.join('\n')}`;
-    const blob = new Blob([bomCsv], { type: 'text/csv;charset=utf-8' });
+    const content = buildUvVisProcessedCsv(sampleName, params, result, 'pt-BR');
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
     const baseName = sanitizeFileNameBase(sampleName, 'espectro_uvvis');
     triggerBlobDownload(blob, `${baseName}_processado.csv`);
   };
@@ -165,14 +104,56 @@ export function UvVisResultsPanel({
             <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
               Indicadores — {sampleName}
             </span>
-            <button
-              type="button"
-              onClick={handleExportProcessedCsv}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Exportar CSV processado</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const tableData = buildUvVisSingleTableData(sampleName, params, result);
+                  void copyWithKey('single-tsv', buildTsvTable(tableData));
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                {copiedKey === 'single-tsv' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    <span className="text-emerald-700 dark:text-emerald-300">Copiado!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Word / Excel</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const tableData = buildUvVisSingleTableData(sampleName, params, result);
+                  void copyWithKey('single-latex', buildLatexTable(tableData));
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                {copiedKey === 'single-latex' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    <span className="text-emerald-700 dark:text-emerald-300">Copiado!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>LaTeX</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleExportProcessedCsv}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Exportar CSV processado</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

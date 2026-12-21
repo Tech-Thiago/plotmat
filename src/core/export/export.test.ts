@@ -328,6 +328,22 @@ describe('core/export — Tabelas científicas LaTeX / TSV e adaptadores', () =>
     expect(escapeLatexCell('a\\b')).toBe('a\\textbackslash{}b');
   });
 
+  it('escapeLatexCell converte símbolos científicos Unicode usados nos módulos para comandos seguros em pdflatex', () => {
+    expect(escapeLatexCell('2θ (°)')).toBe('2$\\theta$ ($^\\circ$)');
+    expect(escapeLatexCell('d_hkl (Å)')).toBe('d\\_hkl (\\AA{})');
+    expect(escapeLatexCell('ν\u0303 (cm⁻¹)')).toBe('$\\tilde{\\nu}$ (cm$^{-1}$)');
+    expect(escapeLatexCell('λ ν Δ α η μ τ ω')).toBe(
+      '$\\lambda$ $\\nu$ $\\Delta$ $\\alpha$ $\\eta$ $\\mu$ $\\tau$ $\\omega$',
+    );
+    expect(escapeLatexCell('1,5 × 10⁻³ − 2⁺')).toBe(
+      '1,5 $\\times$ 10$^{-}$$^3$ $-$ 2$^{+}$',
+    );
+    expect(escapeLatexCell('I₀ I₁ I₂ I₃')).toBe('I$_0$ I$_1$ I$_2$ I$_3$');
+    expect(escapeLatexCell('≤ ≥ ≈ → ↑ ↓')).toBe(
+      '$\\leq$ $\\geq$ $\\approx$ $\\rightarrow$ $\\uparrow$ $\\downarrow$',
+    );
+  });
+
   it('buildLatexTable gera estrutura booktabs completa com legenda, label e nota de rodapé', () => {
     const latex = buildLatexTable({
       caption: 'Resumo 100% — Aço_1020',

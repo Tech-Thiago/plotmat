@@ -666,4 +666,63 @@ describe('modules/xrd — Etapa 1 (Motor de Cálculo DRX)', () => {
       Math.abs(p70Before!.twoThetaDeg - 70.31) + 0.02,
     );
   });
+
+  it('11. Usa Mo Kα₁ exato (0,70930 Å) no Rachinger, aplica relação exata em alto ângulo e avisa quando stripKa2 é ignorado', () => {
+    expect(XRD_RADIATION_INFO.Mo_Ka.wavelengthAngstrom).toBeCloseTo(0.7093, 5);
+    expect(XRD_RADIATION_INFO.Mo_Ka.ka2WavelengthAngstrom).toBeCloseTo(0.71359, 5);
+
+    const lambda1 = XRD_RADIATION_INFO.Mo_Ka.wavelengthAngstrom;
+    const lambda2 = XRD_RADIATION_INFO.Mo_Ka.ka2WavelengthAngstrom!;
+    const ka1Center = 60.0;
+    const theta1 = (ka1Center * 0.5) * DEG_TO_RAD;
+    const ka2Center = 2 * Math.asin((lambda2 / lambda1) * Math.sin(theta1)) * RAD_TO_DEG;
+    const trueFwhm = 0.2;
+
+    const grid = buildGrid(57, 63, 0.01);
+    const intensity = grid.map(
+      (x) =>
+        20 +
+        pseudoVoigt(x, ka1Center, 1000, trueFwhm, 0.3) +
+        pseudoVoigt(x, ka2Center, 500, trueFwhm, 0.3),
+    );
+
+    const strippedMo = computeXrd(
+      { rawTwoTheta: grid, rawIntensity: intensity },
+      { radiation: 'Mo_Ka', stripKa2: true, baselineMethod: 'snip' },
+    );
+
+    expect(strippedMo.wavelengthAngstrom).toBeCloseTo(0.7093, 5);
+    expect(strippedMo.warnings.some((w) => w.code === 'XRD_KA2_STRIPPED')).toBe(true);
+    expect(strippedMo.peaks).toHaveLength(1);
+    expect(Math.abs(strippedMo.peaks[0].twoThetaDeg - ka1Center)).toBeLessThan(0.02);
+    expect(
+      Math.abs(strippedMo.peaks[0].fwhmDeg - trueFwhm) / trueFwhm,
+    ).toBeLessThan(0.15);
+
+    // stripKa2: true com Cu_Ka_avg e custom deve emitir aviso informativo XRD_KA2_STRIP_IGNORED
+    const avgRes = computeXrd(
+      { rawTwoTheta: grid, rawIntensity: intensity },
+      { radiation: 'Cu_Ka_avg', stripKa2: true, baselineMethod: 'none' },
+    );
+    expect(
+      avgRes.warnings.some(
+        (w) => w.code === 'XRD_KA2_STRIP_IGNORED' && w.level === 'info',
+      ),
+    ).toBe(true);
+
+    const customRes = computeXrd(
+      { rawTwoTheta: grid, rawIntensity: intensity },
+      {
+        radiation: 'custom',
+        customWavelengthAngstrom: 1.54,
+        stripKa2: true,
+        baselineMethod: 'none',
+      },
+    );
+    expect(
+      customRes.warnings.some(
+        (w) => w.code === 'XRD_KA2_STRIP_IGNORED' && w.level === 'info',
+      ),
+    ).toBe(true);
+  });
 });

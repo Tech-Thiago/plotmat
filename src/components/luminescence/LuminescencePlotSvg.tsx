@@ -31,13 +31,11 @@ export interface LuminescencePlotSeriesEntry {
 export interface LuminescencePlotDisplayOptions {
   showGrid: boolean;
   showPeakMarkers: boolean;
-  showBaseline: boolean;
   showDeconvolution: boolean;
   showResiduals: boolean;
   showCieInset: boolean;
   quenchingView: 'stern_volmer' | 'double_log';
   lifetimeLogY: boolean;
-  publicationMode: boolean;
   title: string;
   axisLimits: AxisLimits;
 }
@@ -45,13 +43,11 @@ export interface LuminescencePlotDisplayOptions {
 export const DEFAULT_LUMINESCENCE_PLOT_OPTIONS: LuminescencePlotDisplayOptions = {
   showGrid: true,
   showPeakMarkers: true,
-  showBaseline: false,
   showDeconvolution: true,
   showResiduals: true,
   showCieInset: true,
   quenchingView: 'stern_volmer',
   lifetimeLogY: true,
-  publicationMode: false,
   title: '',
   axisLimits: { xMin: null, xMax: null, yMin: null, yMax: null },
 };
@@ -105,6 +101,89 @@ function fmtTick(v: number, span: number): string {
   if (span < 3) return v.toFixed(2).replace('.', ',');
   if (span < 30) return v.toFixed(1).replace('.', ',');
   return Math.round(v).toString();
+}
+
+interface PlacedLabel {
+  id: string;
+  anchorX: number;
+  anchorY: number;
+  x: number;
+  y: number;
+  text: string;
+  shifted: boolean;
+}
+
+function layoutNonOverlappingLabels(
+  items: ReadonlyArray<{
+    id: string;
+    anchorX: number;
+    anchorY: number;
+    text: string;
+    charWidth?: number;
+  }>,
+  bounds: { left: number; right: number; top: number; bottom: number },
+): PlacedLabel[] {
+  const sorted = [...items].sort((a, b) => a.anchorX - b.anchorX);
+  const placed: Array<PlacedLabel & { halfW: number }> = [];
+  const labelH = 13;
+
+  const overlaps = (cx: number, cy: number, halfW: number) =>
+    placed.some(
+      (p) =>
+        Math.abs(cx - p.x) < halfW + p.halfW + 4 &&
+        Math.abs(cy - p.y) < labelH,
+    );
+
+  for (const item of sorted) {
+    const halfW = Math.max(18, (item.text.length * (item.charWidth ?? 6.2)) / 2);
+    const minX = bounds.left + halfW + 4;
+    const maxX = bounds.right - halfW - 4;
+    const baseX = Math.max(minX, Math.min(maxX, item.anchorX));
+    const baseY = Math.max(bounds.top + 13, item.anchorY - 9);
+
+    let bestX = baseX;
+    let bestY = baseY;
+
+    if (overlaps(bestX, bestY, halfW)) {
+      const candidates: Array<[number, number]> = [
+        [baseX, baseY - 14],
+        [baseX, baseY - 28],
+        [Math.min(maxX, baseX + halfW * 1.15), baseY],
+        [Math.max(minX, baseX - halfW * 1.15), baseY],
+        [Math.min(maxX, baseX + halfW * 1.15), baseY - 14],
+        [Math.max(minX, baseX - halfW * 1.15), baseY - 14],
+        [baseX, baseY + 18],
+        [baseX, baseY - 42],
+      ];
+      for (const [cx, cy] of candidates) {
+        if (cy < bounds.top + 13 || cy > bounds.bottom - 6) continue;
+        if (!overlaps(cx, cy, halfW)) {
+          bestX = cx;
+          bestY = cy;
+          break;
+        }
+      }
+    }
+
+    const shifted =
+      Math.hypot(bestX - item.anchorX, bestY - (item.anchorY - 9)) > 10;
+    placed.push({
+      id: item.id,
+      anchorX: item.anchorX,
+      anchorY: item.anchorY,
+      x: bestX,
+      y: bestY,
+      text: item.text,
+      shifted,
+      halfW,
+    });
+  }
+
+  return placed;
+}
+
+function truncateLegendLabel(name: string, maxChars = 24): string {
+  return name.length > maxChars ? `${name.slice(0, maxChars - 1)}…` : name;
 }
 
 /**
@@ -547,7 +626,7 @@ export const LuminescencePlotSvg = forwardRef<
                   axisLimits: { xMin: null, xMax: null, yMin: null, yMax: null },
                 })
               }
-              className="inline-flex items-center gap-1 rounded border border-amber-400 bg-amber-50 px-2 py-1 font-medium text-amber-800"
+              className="inline-flex items-center gap-1 rounded border border-amber-400 bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-500/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
             >
               <RotateCcw className="h-3 w-3" />
               Resetar zoom
@@ -794,28 +873,54 @@ export const LuminescencePlotSvg = forwardRef<
                   </g>
                 )}
 
-              {/* Marcadores de pico no modo spectrum */}
+              {/* Marcadores de pico no modo spectrum com anticolisão */}
               {mode === 'spectrum' &&
                 options.showPeakMarkers &&
-                activeResult?.spectrum?.peaks.slice(0, 8).map((pk) => {
-                  const px = xScale(pk.wavelengthNm);
-                  const py = yScale(pk.intensity);
-                  return (
-                    <g key={`pk-${pk.index}`}>
-                      <circle cx={px} cy={py} r={3.2} fill="#dc2626" />
+                activeResult?.spectrum &&
+                (() => {
+                  const peaks = activeResult.spectrum.peaks.slice(0, 8);
+                  const placed = layoutNonOverlappingLabels(
+                    peaks.map((pk) => ({
+                      id: `pk-${pk.index}`,
+                      anchorX: xScale(pk.wavelengthNm),
+                      anchorY: yScale(pk.intensity),
+                      text: pk.wavelengthNm.toFixed(1).replace('.', ','),
+                      charWidth: 6.0,
+                    })),
+                    {
+                      left: plotLeft,
+                      right: plotRight,
+                      top: plotTop,
+                      bottom: plotBottom,
+                    },
+                  );
+                  return placed.map((lbl) => (
+                    <g key={lbl.id}>
+                      {lbl.shifted && (
+                        <line
+                          x1={lbl.anchorX}
+                          y1={lbl.anchorY - 3.5}
+                          x2={lbl.x}
+                          y2={lbl.y + 2}
+                          stroke="#94a3b8"
+                          strokeWidth={0.8}
+                          strokeDasharray="2,2"
+                        />
+                      )}
+                      <circle cx={lbl.anchorX} cy={lbl.anchorY} r={3.2} fill="#dc2626" />
                       <text
-                        x={px}
-                        y={Math.max(plotTop + 12, py - 8)}
+                        x={lbl.x}
+                        y={lbl.y}
                         textAnchor="middle"
                         fontSize={10}
                         fontWeight={600}
                         fill="#0f172a"
                       >
-                        {pk.wavelengthNm.toFixed(1).replace('.', ',')}
+                        {lbl.text}
                       </text>
                     </g>
-                  );
-                })}
+                  ));
+                })()}
 
               {/* ===== MODO QUENCHING ===== */}
               {mode === 'quenching' && activeResult?.quenching && (() => {
@@ -905,40 +1010,73 @@ export const LuminescencePlotSvg = forwardRef<
                       strokeWidth={2.2}
                     />
                     {options.showPeakMarkers &&
-                      tl.peaks.map((pk) => {
-                        const x1 = xScale(toDisp(pk.t1K));
-                        const xm = xScale(toDisp(pk.tmK));
-                        const x2 = xScale(toDisp(pk.t2K));
-                        const ym = yScale(pk.intensity);
-                        const yHalf = yScale(pk.intensity * 0.5);
-                        return (
-                          <g key={`tl-${pk.index}`}>
-                            <line
-                              x1={x1}
-                              y1={yHalf}
-                              x2={x2}
-                              y2={yHalf}
-                              stroke="#059669"
-                              strokeWidth={1.4}
-                              strokeDasharray="3,2"
-                            />
-                            <circle cx={x1} cy={yHalf} r={3} fill="#059669" />
-                            <circle cx={x2} cy={yHalf} r={3} fill="#059669" />
-                            <circle cx={xm} cy={ym} r={3.8} fill="#dc2626" />
-                            <text
-                              x={xm}
-                              y={Math.max(plotTop + 14, ym - 9)}
-                              textAnchor="middle"
-                              fontSize={10}
-                              fontWeight={600}
-                              fill="#0f172a"
-                            >
-                              T_m {toDisp(pk.tmK).toFixed(0)}
-                              {tl.temperatureUnit === 'C' ? '°C' : 'K'} (E_a {pk.eaChenMeanEv.toFixed(2).replace('.', ',')} eV)
-                            </text>
-                          </g>
+                      (() => {
+                        const placed = layoutNonOverlappingLabels(
+                          tl.peaks.map((pk) => ({
+                            id: `tl-${pk.index}`,
+                            anchorX: xScale(toDisp(pk.tmK)),
+                            anchorY: yScale(pk.intensity),
+                            text: `T_m ${toDisp(pk.tmK).toFixed(0)}${tl.temperatureUnit === 'C' ? '°C' : 'K'} (E_a ${pk.eaChenMeanEv.toFixed(2).replace('.', ',')} eV)`,
+                            charWidth: 5.8,
+                          })),
+                          {
+                            left: plotLeft,
+                            right: plotRight,
+                            top: plotTop,
+                            bottom: plotBottom,
+                          },
                         );
-                      })}
+                        const placedById = new Map(placed.map((p) => [p.id, p]));
+                        return tl.peaks.map((pk) => {
+                          const x1 = xScale(toDisp(pk.t1K));
+                          const xm = xScale(toDisp(pk.tmK));
+                          const x2 = xScale(toDisp(pk.t2K));
+                          const ym = yScale(pk.intensity);
+                          const yHalf = yScale(pk.intensity * 0.5);
+                          const lbl = placedById.get(`tl-${pk.index}`);
+                          return (
+                            <g key={`tl-${pk.index}`}>
+                              <line
+                                x1={x1}
+                                y1={yHalf}
+                                x2={x2}
+                                y2={yHalf}
+                                stroke="#059669"
+                                strokeWidth={1.4}
+                                strokeDasharray="3,2"
+                              />
+                              <circle cx={x1} cy={yHalf} r={3} fill="#059669" />
+                              <circle cx={x2} cy={yHalf} r={3} fill="#059669" />
+                              <circle cx={xm} cy={ym} r={3.8} fill="#dc2626" />
+                              {lbl && (
+                                <>
+                                  {lbl.shifted && (
+                                    <line
+                                      x1={xm}
+                                      y1={ym - 4}
+                                      x2={lbl.x}
+                                      y2={lbl.y + 2}
+                                      stroke="#94a3b8"
+                                      strokeWidth={0.8}
+                                      strokeDasharray="2,2"
+                                    />
+                                  )}
+                                  <text
+                                    x={lbl.x}
+                                    y={lbl.y}
+                                    textAnchor="middle"
+                                    fontSize={10}
+                                    fontWeight={600}
+                                    fill="#0f172a"
+                                  >
+                                    {lbl.text}
+                                  </text>
+                                </>
+                              )}
+                            </g>
+                          );
+                        });
+                      })()}
                   </g>
                 );
               })()}
@@ -1003,76 +1141,168 @@ export const LuminescencePlotSvg = forwardRef<
               </g>
             )}
 
-            {/* Mini diagrama cromático CIE 1931 no canto superior direito */}
+            {/* Mini diagrama cromático CIE 1931 com posicionamento inteligente e legenda multi-curva */}
             {mode === 'spectrum' &&
-              options.showCieInset &&
-              activeResult?.spectrum?.cie1931 && (() => {
-                const cie = activeResult.spectrum.cie1931;
+              (() => {
+                const spectrumSeries = series.filter(
+                  (s) => s.result.mode === 'spectrum' && s.result.spectrum,
+                );
+                const cie =
+                  options.showCieInset ? activeResult?.spectrum?.cie1931 ?? null : null;
+
+                // Detecta picos ou sinal intenso na região vermelha (λ > 600 nm no terço direito)
+                const rightThirdX =
+                  xDomain[0] + (xDomain[1] - xDomain[0]) * (2 / 3);
+                const ySpan = Math.max(1e-12, yDomain[1] - yDomain[0]);
+                const hasRedRightPeak = Boolean(
+                  activeResult?.spectrum?.peaks.some(
+                    (pk) =>
+                      pk.wavelengthNm > 600 &&
+                      pk.wavelengthNm >= rightThirdX &&
+                      (pk.intensity - yDomain[0]) / ySpan >= 0.35,
+                  ) ||
+                    activeResult?.spectrum?.wavelengthNm.some(
+                      (wl, idx) =>
+                        wl > 600 &&
+                        wl >= rightThirdX &&
+                        ((activeResult.spectrum!.processedIntensity[idx] -
+                          yDomain[0]) /
+                          ySpan) >=
+                          0.45,
+                    ),
+                );
+
+                const cieOnLeft = Boolean(cie && hasRedRightPeak);
+
                 const boxW = 116;
                 const boxH = 112;
-                const bx = plotRight - boxW - 10;
+                const bx = cieOnLeft ? plotLeft + 10 : plotRight - boxW - 10;
                 const by = plotTop + 10;
                 const cx = (val: number) => bx + 14 + val * 86;
                 const cy = (val: number) => by + 84 - val * 74;
-                const locusPath =
-                  cieLocus
-                    .map(
-                      (pt, idx) =>
-                        `${idx === 0 ? 'M' : 'L'}${cx(pt.x).toFixed(1)},${cy(pt.y).toFixed(1)}`,
-                    )
-                    .join('') + 'Z';
+                const locusPath = cie
+                  ? cieLocus
+                      .map(
+                        (pt, idx) =>
+                          `${idx === 0 ? 'M' : 'L'}${cx(pt.x).toFixed(1)},${cy(pt.y).toFixed(1)}`,
+                      )
+                      .join('') + 'Z'
+                  : '';
+
+                const showLegend = spectrumSeries.length >= 2;
+                const legendItems = showLegend
+                  ? spectrumSeries.map((s) => ({
+                      ...s,
+                      shortName: truncateLegendLabel(s.name, 22),
+                    }))
+                  : [];
+                const maxNameLen = legendItems.reduce(
+                  (m, item) => Math.max(m, item.shortName.length),
+                  8,
+                );
+                const legendW = Math.min(210, Math.max(110, 32 + maxNameLen * 6.0));
+                const legendH = 12 + legendItems.length * 16;
+                const legendOnLeft = Boolean(cie && !cieOnLeft);
+                const lx = legendOnLeft
+                  ? plotLeft + 10
+                  : plotRight - legendW - 10;
+                const ly = plotTop + 10;
+
                 return (
-                  <g>
-                    <rect
-                      x={bx}
-                      y={by}
-                      width={boxW}
-                      height={boxH}
-                      rx={5}
-                      fill="#ffffff"
-                      fillOpacity={0.94}
-                      stroke="#cbd5e1"
-                    />
-                    <path
-                      d={locusPath}
-                      fill="#f8fafc"
-                      stroke="#64748b"
-                      strokeWidth={1}
-                    />
-                    <circle
-                      cx={cx(1 / 3)}
-                      cy={cy(1 / 3)}
-                      r={2}
-                      fill="#94a3b8"
-                    />
-                    <circle
-                      cx={cx(cie.x)}
-                      cy={cy(cie.y)}
-                      r={4.2}
-                      fill={cie.hexColor}
-                      stroke="#0f172a"
-                      strokeWidth={1.1}
-                    />
-                    <rect
-                      x={bx + 8}
-                      y={by + 91}
-                      width={12}
-                      height={12}
-                      rx={2}
-                      fill={cie.hexColor}
-                      stroke="#334155"
-                      strokeWidth={0.8}
-                    />
-                    <text
-                      x={bx + 25}
-                      y={by + 101}
-                      fontSize={9.5}
-                      fontWeight={600}
-                      fill="#0f172a"
-                    >
-                      ({cie.x.toFixed(3)}, {cie.y.toFixed(3)})
-                    </text>
-                  </g>
+                  <>
+                    {cie && (
+                      <g>
+                        <rect
+                          x={bx}
+                          y={by}
+                          width={boxW}
+                          height={boxH}
+                          rx={5}
+                          fill="#ffffff"
+                          fillOpacity={0.94}
+                          stroke="#cbd5e1"
+                        />
+                        <path
+                          d={locusPath}
+                          fill="#f8fafc"
+                          stroke="#64748b"
+                          strokeWidth={1}
+                        />
+                        <circle
+                          cx={cx(1 / 3)}
+                          cy={cy(1 / 3)}
+                          r={2}
+                          fill="#94a3b8"
+                        />
+                        <circle
+                          cx={cx(cie.x)}
+                          cy={cy(cie.y)}
+                          r={4.2}
+                          fill={cie.hexColor}
+                          stroke="#0f172a"
+                          strokeWidth={1.1}
+                        />
+                        <rect
+                          x={bx + 8}
+                          y={by + 91}
+                          width={12}
+                          height={12}
+                          rx={2}
+                          fill={cie.hexColor}
+                          stroke="#334155"
+                          strokeWidth={0.8}
+                        />
+                        <text
+                          x={bx + 25}
+                          y={by + 101}
+                          fontSize={9.5}
+                          fontWeight={600}
+                          fill="#0f172a"
+                        >
+                          ({cie.x.toFixed(3)}, {cie.y.toFixed(3)})
+                        </text>
+                      </g>
+                    )}
+
+                    {showLegend && (
+                      <g>
+                        <rect
+                          x={lx}
+                          y={ly}
+                          width={legendW}
+                          height={legendH}
+                          rx={4}
+                          fill="#ffffff"
+                          fillOpacity={0.92}
+                          stroke="#cbd5e1"
+                        />
+                        {legendItems.map((item, idx) => {
+                          const rowY = ly + 14 + idx * 16;
+                          return (
+                            <g key={`leg-${item.id}`}>
+                              <line
+                                x1={lx + 8}
+                                y1={rowY - 3}
+                                x2={lx + 24}
+                                y2={rowY - 3}
+                                stroke={item.color}
+                                strokeWidth={item.isActive ? 2.4 : 1.6}
+                              />
+                              <text
+                                x={lx + 29}
+                                y={rowY}
+                                fontSize={10}
+                                fontWeight={item.isActive ? 600 : 400}
+                                fill="#0f172a"
+                              >
+                                {item.shortName}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </g>
+                    )}
+                  </>
                 );
               })()}
 

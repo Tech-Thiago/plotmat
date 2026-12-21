@@ -221,7 +221,7 @@ export function AppSelect({
         left,
         minWidth,
         maxWidth,
-        maxHeight: Math.min(maxMenuH, Math.max(120, spaceAbove)),
+        maxHeight: Math.max(0, Math.min(maxMenuH, Math.floor(spaceAbove))),
         openUpward: true,
       };
     }
@@ -231,7 +231,7 @@ export function AppSelect({
       left,
       minWidth,
       maxWidth,
-      maxHeight: Math.min(maxMenuH, Math.max(120, spaceBelow)),
+      maxHeight: Math.max(0, Math.min(maxMenuH, Math.floor(spaceBelow))),
       openUpward: false,
     };
   }, [normalizedOptions.length]);

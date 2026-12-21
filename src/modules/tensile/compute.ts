@@ -929,13 +929,43 @@ export function computeTensile(
   }
 
   let processedStrain = workingStrain;
-  let processedStress = params.smoothing.enabled
-    ? savitzkyGolay(
+  let processedStress = workingStress;
+  let effectiveSgWindow: number | null = null;
+  if (params.smoothing.enabled) {
+    const nPts = workingStress.length;
+    if (nPts < 5) {
+      warnings.push({
+        level: 'info',
+        code: 'SG_SMOOTHING_SKIPPED_SHORT_SERIES',
+        message: `Série muito curta (${nPts} pontos) para aplicar o filtro Savitzky-Golay (mínimo: 5 pontos); suavização ignorada.`,
+      });
+    } else {
+      const maxOddWindow = nPts % 2 === 1 ? nPts : nPts - 1;
+      const requestedPoly = Math.max(1, Math.round(params.smoothing.polyOrder));
+      const effectivePoly = Math.min(requestedPoly, Math.max(1, maxOddWindow - 2));
+      let minWindow = effectivePoly + 2;
+      if (minWindow % 2 === 0) minWindow += 1;
+      let requestedWindow = Math.round(params.smoothing.windowSize);
+      if (requestedWindow % 2 === 0) requestedWindow -= 1;
+      const effectiveWindow = Math.min(
+        maxOddWindow,
+        Math.max(minWindow, requestedWindow),
+      );
+      effectiveSgWindow = effectiveWindow;
+      processedStress = savitzkyGolay(
         workingStress,
-        params.smoothing.windowSize,
-        params.smoothing.polyOrder,
-      )
-    : workingStress;
+        effectiveWindow,
+        effectivePoly,
+      );
+      if (effectiveWindow !== params.smoothing.windowSize) {
+        warnings.push({
+          level: 'info',
+          code: 'SG_WINDOW_ADJUSTED',
+          message: `A janela do filtro Savitzky-Golay foi ajustada de ${params.smoothing.windowSize} para ${effectiveWindow} pontos para se adequar ao tamanho da série (${nPts} pontos).`,
+        });
+      }
+    }
+  }
 
   let selectedRange: [number, number];
   if (params.elasticRange !== null) {
@@ -976,8 +1006,8 @@ export function computeTensile(
     });
   }
 
-  if (params.smoothing.enabled) {
-    const sgWindow = params.smoothing.windowSize;
+  if (effectiveSgWindow !== null) {
+    const sgWindow = effectiveSgWindow;
     const elasticPointCount = elasticFit.pointCount;
     if (
       sgWindow >= elasticPointCount ||

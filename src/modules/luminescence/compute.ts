@@ -1609,8 +1609,12 @@ function computeThermoluminescenceMode(
     12,
   );
 
-  const peaks: ThermoluminescencePeak[] = rawPeaks.map((p) => {
+  const peaks: ThermoluminescencePeak[] = [];
+  for (const p of rawPeaks) {
     const tmK = p.xRefined;
+    if (!Number.isFinite(tmK) || tmK <= 0) {
+      continue;
+    }
     const t1K = p.xLeftHalf;
     const t2K = p.xRightHalf;
     const kinetics = computeChenThermoluminescenceKinetics(t1K, tmK, t2K);
@@ -1618,7 +1622,7 @@ function computeThermoluminescenceMode(
     const winI = processed.slice(p.leftValleyIdx, p.rightValleyIdx + 1);
     const area = winT.length >= 2 ? trapezoidalIntegral(winT, winI) : 0;
 
-    return {
+    peaks.push({
       index: p.index,
       tmK,
       tmC: tmK - 273.15,
@@ -1629,8 +1633,8 @@ function computeThermoluminescenceMode(
       intensity: p.intensity,
       ...kinetics,
       area,
-    };
-  });
+    });
+  }
 
   const mainPeak =
     peaks.length > 0
