@@ -20,7 +20,7 @@ import {
 } from '../../core/export/index.ts';
 import type { XrdResult } from '../../modules/xrd/index.ts';
 import type { AxisLimits, LineWidthOption } from '../plot/types.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 import { formatDisplayNumber } from '../upload/localeNumber.ts';
 
@@ -658,7 +658,7 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Espessura da linha
                   </span>
-                  <select
+                  <AppSelect
                     value={options.lineWidth}
                     onChange={(e) =>
                       onChangeOptions({
@@ -673,7 +673,7 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
                         {opt.label}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
 
                 <div className="flex items-end">

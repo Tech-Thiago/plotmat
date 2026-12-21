@@ -2,7 +2,7 @@ import { RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import type { StrainUnit } from '../../core/units/index.ts';
 import type { TensileYieldMode } from '../../modules/tensile/index.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 import {
   DEFAULT_PUBLICATION_PLOT_CONFIG,
@@ -365,7 +365,7 @@ export function PlotToolbar({
                 <span className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Posição da legenda
                 </span>
-                <select
+                <AppSelect
                   value={publicationPlotConfig.legendPosition}
                   onChange={(e) =>
                     onChangePublicationPlotConfig({
@@ -381,14 +381,14 @@ export function PlotToolbar({
                     </option>
                   ))}
                   <option value="hidden">Ocultar</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Posição do inset (zoom elástico)
                 </span>
-                <select
+                <AppSelect
                   value={publicationPlotConfig.insetPosition}
                   disabled={!displayOptions.showElasticInset}
                   title={
@@ -408,7 +408,7 @@ export function PlotToolbar({
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
             </div>
 
@@ -418,7 +418,7 @@ export function PlotToolbar({
                 <span className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Espessura da curva
                 </span>
-                <select
+                <AppSelect
                   value={publicationPlotConfig.lineWidth}
                   onChange={(e) =>
                     onChangePublicationPlotConfig({
@@ -433,7 +433,7 @@ export function PlotToolbar({
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <div className="pt-0.5">

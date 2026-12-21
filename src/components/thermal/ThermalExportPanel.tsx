@@ -1,3 +1,4 @@
+import { AppSelect } from '../ui/index.ts';
 import {
   Check,
   Copy,
@@ -366,7 +367,7 @@ export function ThermalExportPanel({
               <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                 Dimensão física
               </span>
-              <select
+              <AppSelect
                 value={presetIdx}
                 onChange={(e) => setPresetIdx(Number(e.target.value))}
                 className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#111827] dark:text-slate-100 dark:focus:border-sky-400"
@@ -376,21 +377,21 @@ export function ThermalExportPanel({
                     {p.label}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
 
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                 Resolução PNG
               </span>
-              <select
+              <AppSelect
                 value={dpi}
                 onChange={(e) => setDpi(Number(e.target.value) as ExportDpi)}
                 className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#111827] dark:text-slate-100 dark:focus:border-sky-400"
               >
                 <option value={300}>300 DPI ({pixelDims.widthPx}×{pixelDims.heightPx} px)</option>
                 <option value={600}>600 DPI ({computePixelDimensions(preset.widthMm, preset.heightMm, 600).widthPx}×{computePixelDimensions(preset.widthMm, preset.heightMm, 600).heightPx} px)</option>
-              </select>
+              </AppSelect>
             </label>
           </div>
 
@@ -433,14 +434,14 @@ export function ThermalExportPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Padrão de separador CSV
             </span>
-            <select
+            <AppSelect
               value={csvLocale}
               onChange={(e) => setCsvLocale(e.target.value as CsvLocale)}
               className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#111827] dark:text-slate-100 dark:focus:border-sky-400"
             >
               <option value="pt-BR">Português / Excel Brasil (; e vírgula decimal)</option>
               <option value="en-US">Internacional (, e ponto decimal)</option>
-            </select>
+            </AppSelect>
           </label>
 
           <div className="flex flex-wrap gap-2 pt-1">

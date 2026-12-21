@@ -1,4 +1,10 @@
 export {
+  AppSelect,
+  type AppSelectChangeEvent,
+  type AppSelectOption,
+  type AppSelectProps,
+} from './AppSelect.tsx';
+export {
   ConfirmDialog,
   type ConfirmDialogProps,
 } from './ConfirmDialog.tsx';

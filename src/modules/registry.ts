@@ -1,8 +1,10 @@
 import type { AnyTechniqueModule, TechniqueModule } from '../core/types/index.ts';
 import { ftirModule } from './ftir/index.ts';
+import { luminescenceModule } from './luminescence/index.ts';
 import { ramanModule } from './raman/index.ts';
 import { tensileModule } from './tensile/index.ts';
 import { thermalModule } from './thermal/index.ts';
+import { tmadtaModule } from './tmadta/index.ts';
 import { uvvisModule } from './uvvis/index.ts';
 import { xrdModule } from './xrd/index.ts';
 
@@ -64,7 +66,9 @@ export const techniqueRegistry = createTechniqueRegistry([
   xrdModule,
   ftirModule,
   ramanModule,
+  luminescenceModule,
   thermalModule,
+  tmadtaModule,
 ]);
 
 /**

@@ -1,3 +1,4 @@
+import { AppSelect } from '../ui/index.ts';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import type {
@@ -118,7 +119,7 @@ export function RawPreviewDrawer({
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Delimitador
                 </span>
-                <select
+                <AppSelect
                   value={overrides.delimiter ?? 'auto'}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -134,14 +135,14 @@ export function RawPreviewDrawer({
                   <option value=",">,</option>
                   <option value={'\t'}>TAB</option>
                   <option value="whitespace">Espaços</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Decimal
                 </span>
-                <select
+                <AppSelect
                   value={overrides.decimalSeparator ?? 'auto'}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -156,7 +157,7 @@ export function RawPreviewDrawer({
                   <option value="auto">Auto</option>
                   <option value=",">Vírgula (,)</option>
                   <option value=".">Ponto (.)</option>
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">

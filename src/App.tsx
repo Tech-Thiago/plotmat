@@ -34,9 +34,17 @@ import {
   type RamanSamplePreset,
 } from './modules/raman/index.ts';
 import {
+  luminescenceMethodology,
+  type LuminescenceSamplePreset,
+} from './modules/luminescence/index.ts';
+import {
   thermalMethodology,
   type ThermalSamplePreset,
 } from './modules/thermal/index.ts';
+import {
+  tmadtaMethodology,
+  type TmaDtaSamplePreset,
+} from './modules/tmadta/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import type { UvVisSamplePreset } from './modules/uvvis/index.ts';
 import {
@@ -45,8 +53,10 @@ import {
 } from './modules/xrd/index.ts';
 import { useTheme } from './hooks/useTheme.ts';
 import { useFtirWorkspace } from './hooks/useFtirWorkspace.ts';
+import { useLuminescenceWorkspace } from './hooks/useLuminescenceWorkspace.ts';
 import { useRamanWorkspace } from './hooks/useRamanWorkspace.ts';
 import { useThermalWorkspace } from './hooks/useThermalWorkspace.ts';
+import { useTmaDtaWorkspace } from './hooks/useTmaDtaWorkspace.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
@@ -74,6 +84,16 @@ import {
   type RamanPlotSeriesEntry,
 } from './components/raman/index.ts';
 import {
+  DEFAULT_LUMINESCENCE_PLOT_OPTIONS,
+  LuminescenceDataTable,
+  LuminescenceExportPanel,
+  LuminescenceParamsPanel,
+  LuminescencePlotSvg,
+  LuminescenceResultsCards,
+  type LuminescencePlotDisplayOptions,
+  type LuminescencePlotSeriesEntry,
+} from './components/luminescence/index.ts';
+import {
   DEFAULT_THERMAL_PLOT_OPTIONS,
   ThermalEventsTable,
   ThermalExportPanel,
@@ -83,6 +103,16 @@ import {
   type ThermalPlotDisplayOptions,
   type ThermalPlotSeriesEntry,
 } from './components/thermal/index.ts';
+import {
+  DEFAULT_TMADTA_PLOT_OPTIONS,
+  TmaDtaDataTable,
+  TmaDtaExportPanel,
+  TmaDtaParamsPanel,
+  TmaDtaPlotSvg,
+  TmaDtaResultsCards,
+  type TmaDtaPlotDisplayOptions,
+  type TmaDtaPlotSeriesEntry,
+} from './components/tmadta/index.ts';
 import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
@@ -125,7 +155,8 @@ import {
   StandardsModal,
   WarningsPanel,
 } from './components/results/index.ts';
-import { ConfirmDialog } from './components/ui/index.ts';
+import { AppSelect, ConfirmDialog } from './components/ui/index.ts';
+import { TechniqueTabsBar } from './components/ui/TechniqueTabsBar.tsx';
 import {
   ColumnMappingPanel,
   RawPreviewDrawer,
@@ -140,6 +171,8 @@ type BottomTabId = 'diagnostics' | 'comparison' | 'export' | 'methodology';
 type XrdBottomTabId = 'peaks' | 'williamson-hall' | 'export' | 'methodology';
 type FtirBottomTabId = 'bands' | 'export' | 'methodology';
 type RamanBottomTabId = 'peaks' | 'export' | 'methodology';
+type LuminescenceBottomTabId = 'details' | 'export' | 'methodology';
+type TmaDtaBottomTabId = 'details' | 'export' | 'methodology';
 type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
 interface SidebarSectionProps {
@@ -247,12 +280,16 @@ export function App() {
   const xrdSvgRef = useRef<SVGSVGElement>(null);
   const ftirSvgRef = useRef<SVGSVGElement>(null);
   const ramanSvgRef = useRef<SVGSVGElement>(null);
+  const luminescenceSvgRef = useRef<SVGSVGElement>(null);
+  const tmadtaSvgRef = useRef<SVGSVGElement>(null);
   const thermalSvgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
   const xrdFilePickerRef = useRef<HTMLInputElement>(null);
   const ftirFilePickerRef = useRef<HTMLInputElement>(null);
   const ramanFilePickerRef = useRef<HTMLInputElement>(null);
+  const luminescenceFilePickerRef = useRef<HTMLInputElement>(null);
+  const tmadtaFilePickerRef = useRef<HTMLInputElement>(null);
 
   const workspace = useTensileWorkspace();
   const { specimens, activeSpecimen } = workspace;
@@ -300,11 +337,31 @@ export function App() {
   const [thermalActiveTab, setThermalActiveTab] =
     useState<ThermalBottomTabId>('events');
 
+  const luminescenceWorkspace = useLuminescenceWorkspace();
+  const [luminescencePlotOptions, setLuminescencePlotOptions] =
+    useState<LuminescencePlotDisplayOptions>(() => ({
+      ...DEFAULT_LUMINESCENCE_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_LUMINESCENCE_PLOT_OPTIONS.axisLimits },
+    }));
+  const [luminescenceActiveTab, setLuminescenceActiveTab] =
+    useState<LuminescenceBottomTabId>('details');
+
+  const tmadtaWorkspace = useTmaDtaWorkspace();
+  const [tmadtaPlotOptions, setTmaDtaPlotOptions] =
+    useState<TmaDtaPlotDisplayOptions>(() => ({
+      ...DEFAULT_TMADTA_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_TMADTA_PLOT_OPTIONS.axisLimits },
+    }));
+  const [tmadtaActiveTab, setTmaDtaActiveTab] =
+    useState<TmaDtaBottomTabId>('details');
+
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
   const isFtir = selectedTechniqueId === 'ftir';
   const isRaman = selectedTechniqueId === 'raman';
   const isThermal = selectedTechniqueId === 'thermal';
+  const isLuminescence = selectedTechniqueId === 'luminescence';
+  const isTmaDta = selectedTechniqueId === 'tmadta';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
     : isXrd
@@ -313,9 +370,13 @@ export function App() {
         ? ftirWorkspace.specimens.length
         : isRaman
           ? ramanWorkspace.specimens.length
-          : isThermal
-            ? thermalWorkspace.specimens.length
-            : specimens.length;
+          : isLuminescence
+            ? luminescenceWorkspace.specimens.length
+            : isTmaDta
+              ? tmadtaWorkspace.specimens.length
+              : isThermal
+                ? thermalWorkspace.specimens.length
+                : specimens.length;
 
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>({
     strainUnit: 'mm/mm',
@@ -395,6 +456,28 @@ export function App() {
         axisLimits: { ...DEFAULT_THERMAL_PLOT_OPTIONS.axisLimits },
       });
       setThermalActiveTab('events');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isLuminescence) {
+      luminescenceWorkspace.clearAllSpecimens();
+      setLuminescencePlotOptions({
+        ...DEFAULT_LUMINESCENCE_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_LUMINESCENCE_PLOT_OPTIONS.axisLimits },
+      });
+      setLuminescenceActiveTab('details');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isTmaDta) {
+      tmadtaWorkspace.clearAllSpecimens();
+      setTmaDtaPlotOptions({
+        ...DEFAULT_TMADTA_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_TMADTA_PLOT_OPTIONS.axisLimits },
+      });
+      setTmaDtaActiveTab('details');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -731,6 +814,120 @@ export function App() {
     return list;
   }, [thermalWorkspace.activeSpecimen]);
 
+  const handleLuminescenceFilesAdded = async (files: File[]) => {
+    const wasEmpty = luminescenceWorkspace.specimens.length === 0;
+    const added = await luminescenceWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setLuminescencePlotOptions((prev) => ({
+        ...prev,
+        title:
+          added.length > 1 ? 'Espectroscopia de Luminescência — Comparativo' : first.name,
+        axisLimits: { ...DEFAULT_LUMINESCENCE_PLOT_OPTIONS.axisLimits },
+      }));
+    }
+  };
+
+  const handleSelectLuminescenceSample = (preset: LuminescenceSamplePreset) => {
+    const created = luminescenceWorkspace.loadSamplePreset(preset);
+    setLuminescencePlotOptions((prev) => ({
+      ...prev,
+      title: created.name,
+      lifetimeLogY: created.params.logScaleY,
+      quenchingView: 'stern_volmer',
+      axisLimits: { ...DEFAULT_LUMINESCENCE_PLOT_OPTIONS.axisLimits },
+    }));
+    setLuminescenceActiveTab('details');
+  };
+
+  const luminescencePlotSeries: LuminescencePlotSeriesEntry[] = useMemo(
+    () =>
+      luminescenceWorkspace.specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === luminescenceWorkspace.activeSpecimen?.id,
+        })),
+    [luminescenceWorkspace.specimens, luminescenceWorkspace.activeSpecimen?.id],
+  );
+
+  const combinedLuminescenceWarnings = useMemo<AnalysisWarning[]>(() => {
+    const sp = luminescenceWorkspace.activeSpecimen;
+    if (!sp) return [];
+    const list: AnalysisWarning[] = [...sp.parsedTable.warnings];
+    if (sp.result) list.push(...sp.result.warnings);
+    if (sp.computeError) {
+      list.push({
+        level: 'error',
+        code: 'COMPUTATION_ERROR',
+        message: sp.computeError,
+      });
+    }
+    return list;
+  }, [luminescenceWorkspace.activeSpecimen]);
+
+  const handleTmaDtaFilesAdded = async (files: File[]) => {
+    const wasEmpty = tmadtaWorkspace.specimens.length === 0;
+    const added = await tmadtaWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setTmaDtaPlotOptions((prev) => ({
+        ...prev,
+        title:
+          added.length > 1
+            ? `${first.params.mode.toUpperCase()} — Comparativo`
+            : first.name,
+        showDiffCteSubplot: first.params.showDiffCte,
+        axisLimits: { ...DEFAULT_TMADTA_PLOT_OPTIONS.axisLimits },
+      }));
+    }
+  };
+
+  const handleSelectTmaDtaSample = (preset: TmaDtaSamplePreset) => {
+    const created = tmadtaWorkspace.loadSamplePreset(preset);
+    setTmaDtaPlotOptions((prev) => ({
+      ...prev,
+      title: created.name,
+      showDiffCteSubplot: created.params.showDiffCte,
+      axisLimits: { ...DEFAULT_TMADTA_PLOT_OPTIONS.axisLimits },
+    }));
+    setTmaDtaActiveTab('details');
+  };
+
+  const tmadtaPlotSeries: TmaDtaPlotSeriesEntry[] = useMemo(
+    () =>
+      tmadtaWorkspace.specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === tmadtaWorkspace.activeSpecimen?.id,
+        })),
+    [tmadtaWorkspace.specimens, tmadtaWorkspace.activeSpecimen?.id],
+  );
+
+  const combinedTmaDtaWarnings = useMemo<AnalysisWarning[]>(() => {
+    const sp = tmadtaWorkspace.activeSpecimen;
+    if (!sp) return [];
+    const list: AnalysisWarning[] = [...sp.parsedTable.warnings];
+    if (sp.result) list.push(...sp.result.warnings);
+    if (sp.computeError) {
+      list.push({
+        level: 'error',
+        code: 'COMPUTATION_ERROR',
+        message: sp.computeError,
+      });
+    }
+    return list;
+  }, [tmadtaWorkspace.activeSpecimen]);
+
   const tensileResult = activeSpecimen?.result ?? null;
 
   const combinedWarnings = useMemo<AnalysisWarning[]>(() => {
@@ -893,8 +1090,8 @@ export function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0B0F19] dark:text-slate-100">
       {/* Header fixo e compacto */}
-      <header className="sticky top-0 z-30 h-15 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#111827]/95">
-        <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#111827]/95">
+        <div className="mx-auto flex h-15 max-w-[1440px] items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-3 sm:gap-4">
             {activeSessionCount > 0 ? (
               <button
@@ -932,23 +1129,6 @@ export function App() {
             )}
 
             <span className="hidden h-4 w-px bg-slate-200 sm:inline-block dark:bg-slate-800" />
-
-            <label className="flex items-center gap-2">
-              <span className="hidden text-[13px] font-medium text-slate-600 sm:inline dark:text-slate-300">
-                Técnica:
-              </span>
-              <select
-                value={selectedTechniqueId}
-                onChange={(e) => setSelectedTechniqueId(e.target.value)}
-                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm leading-snug font-medium text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100"
-              >
-                {techniques.map((tech) => (
-                  <option key={tech.id} value={tech.id}>
-                    {tech.name}
-                  </option>
-                ))}
-              </select>
-            </label>
 
             <button
               type="button"
@@ -1002,11 +1182,632 @@ export function App() {
             </button>
           </div>
         </div>
+
+        <TechniqueTabsBar
+          techniques={techniques}
+          selectedTechniqueId={selectedTechniqueId}
+          onSelectTechnique={setSelectedTechniqueId}
+        />
       </header>
 
       {/* Conteúdo principal */}
       <main className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
-        {isRaman ? (
+        {isTmaDta ? (
+          !tmadtaWorkspace.activeSpecimen ? (
+            <WelcomeLanding
+              techniqueId="tmadta"
+              onFilesSelected={(files) => {
+                void handleTmaDtaFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectTmaDtaSample={handleSelectTmaDtaSample}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={tmadtaWorkspace.specimens}
+                  activeSpecimenId={tmadtaWorkspace.activeSpecimen.id}
+                  onSelect={(id) => tmadtaWorkspace.setActiveSpecimenId(id)}
+                  onAddFiles={(files) => {
+                    void handleTmaDtaFilesAdded(files);
+                  }}
+                  onCycleColor={tmadtaWorkspace.cycleSpecimenColor}
+                  onRename={tmadtaWorkspace.renameSpecimen}
+                  onToggleVisible={tmadtaWorkspace.toggleSpecimenVisibility}
+                  onToggleIncludeInStats={
+                    tmadtaWorkspace.toggleSpecimenIncludeInStats
+                  }
+                  onRemove={tmadtaWorkspace.removeSpecimen}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <SidebarSection
+                  title="Arquivo & Mapeamento"
+                  badge={`${tmadtaWorkspace.activeSpecimen.parsedTable.rowCount}×${tmadtaWorkspace.activeSpecimen.parsedTable.columns.length}`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-[#1A2234]/70">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {tmadtaWorkspace.activeSpecimen.parsedTable.fileName}
+                        </div>
+                        <div className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {tmadtaWorkspace.activeSpecimen.parsedTable.encoding} ·{' '}
+                          {(
+                            tmadtaWorkspace.activeSpecimen.rawPreview
+                              .fileSizeBytes / 1024
+                          )
+                            .toFixed(1)
+                            .replace('.', ',')}{' '}
+                          KB
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => tmadtaFilePickerRef.current?.click()}
+                          title="Substituir o arquivo desta amostra"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestNewSession}
+                          title="Voltar à tela inicial e exemplos"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          ref={tmadtaFilePickerRef}
+                          type="file"
+                          accept={SCIENTIFIC_FILE_ACCEPT}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file && tmadtaWorkspace.activeSpecimen) {
+                              const targetId = tmadtaWorkspace.activeSpecimen.id;
+                              void readScientificFile(file).then((result) => {
+                                tmadtaWorkspace.replaceSpecimenFile(
+                                  targetId,
+                                  result.fileName,
+                                  result.text,
+                                  {
+                                    detectedEncoding: result.detectedEncoding,
+                                    fileSizeBytes: result.fileSizeBytes,
+                                    warnings: result.warnings,
+                                  },
+                                );
+                              });
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <RawPreviewDrawer
+                      preview={tmadtaWorkspace.activeSpecimen.rawPreview}
+                      overrides={tmadtaWorkspace.activeSpecimen.parseOptions}
+                      onChangeOverrides={(next) =>
+                        tmadtaWorkspace.updateSpecimenParseOptions(
+                          tmadtaWorkspace.activeSpecimen!.id,
+                          next,
+                        )
+                      }
+                    />
+
+                    {tmadtaWorkspace.activeSpecimen.parsedTable.columns.length > 0 && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo X (Temperatura)
+                          </span>
+                          <AppSelect
+                            value={tmadtaWorkspace.activeSpecimen.xColIndex}
+                            onChange={(e) =>
+                              tmadtaWorkspace.updateSpecimenColumns(
+                                tmadtaWorkspace.activeSpecimen!.id,
+                                Number(e.target.value),
+                                tmadtaWorkspace.activeSpecimen!.yColIndex,
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {tmadtaWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </AppSelect>
+                        </label>
+
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo Y (Sinal)
+                          </span>
+                          <AppSelect
+                            value={tmadtaWorkspace.activeSpecimen.yColIndex}
+                            onChange={(e) =>
+                              tmadtaWorkspace.updateSpecimenColumns(
+                                tmadtaWorkspace.activeSpecimen!.id,
+                                tmadtaWorkspace.activeSpecimen!.xColIndex,
+                                Number(e.target.value),
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {tmadtaWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </AppSelect>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </SidebarSection>
+
+                <TmaDtaParamsPanel
+                  params={tmadtaWorkspace.activeSpecimen.params}
+                  onChangeParams={(nextParams) => {
+                    const prev = tmadtaWorkspace.activeSpecimen!.params;
+                    if (nextParams.mode !== prev.mode) {
+                      setTmaDtaPlotOptions((p) => ({
+                        ...p,
+                        showDiffCteSubplot: nextParams.showDiffCte,
+                        axisLimits: {
+                          xMin: null,
+                          xMax: null,
+                          yMin: null,
+                          yMax: null,
+                        },
+                      }));
+                    } else if (nextParams.showDiffCte !== prev.showDiffCte) {
+                      setTmaDtaPlotOptions((p) => ({
+                        ...p,
+                        showDiffCteSubplot: nextParams.showDiffCte,
+                      }));
+                    }
+                    tmadtaWorkspace.updateSpecimenParams(
+                      tmadtaWorkspace.activeSpecimen!.id,
+                      nextParams,
+                    );
+                  }}
+                  onApplyToAll={
+                    tmadtaWorkspace.specimens.length >= 2
+                      ? () =>
+                          tmadtaWorkspace.applyParamsToAll(
+                            tmadtaWorkspace.activeSpecimen!.id,
+                          )
+                      : undefined
+                  }
+                />
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                {tmadtaWorkspace.activeSpecimen.result && (
+                  <TmaDtaResultsCards
+                    sampleName={tmadtaWorkspace.activeSpecimen.name}
+                    result={tmadtaWorkspace.activeSpecimen.result}
+                  />
+                )}
+
+                <TmaDtaPlotSvg
+                  ref={tmadtaSvgRef}
+                  series={tmadtaPlotSeries}
+                  options={tmadtaPlotOptions}
+                  onChangeOptions={setTmaDtaPlotOptions}
+                  activeSampleName={tmadtaWorkspace.activeSpecimen.name}
+                />
+
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de TMA / DTA"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        { id: 'details', label: 'Resultados & Diagnóstico' },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = tmadtaActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setTmaDtaActiveTab(tab.id)}
+                          className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {tmadtaActiveTab === 'details' && (
+                      <div className="space-y-4">
+                        {tmadtaWorkspace.activeSpecimen.result && (
+                          <TmaDtaDataTable
+                            sampleName={tmadtaWorkspace.activeSpecimen.name}
+                            result={tmadtaWorkspace.activeSpecimen.result}
+                          />
+                        )}
+                        <WarningsPanel warnings={combinedTmaDtaWarnings} />
+                      </div>
+                    )}
+
+                    {tmadtaActiveTab === 'export' &&
+                      (tmadtaWorkspace.activeSpecimen.result ? (
+                        <TmaDtaExportPanel
+                          svgRef={tmadtaSvgRef}
+                          sampleName={tmadtaWorkspace.activeSpecimen.name}
+                          result={tmadtaWorkspace.activeSpecimen.result}
+                          title={tmadtaPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setTmaDtaPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os erros de entrada/parâmetros da amostra ativa para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {tmadtaActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={tmadtaMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isLuminescence ? (
+          !luminescenceWorkspace.activeSpecimen ? (
+            <WelcomeLanding
+              techniqueId="luminescence"
+              onFilesSelected={(files) => {
+                void handleLuminescenceFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectLuminescenceSample={handleSelectLuminescenceSample}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={luminescenceWorkspace.specimens}
+                  activeSpecimenId={luminescenceWorkspace.activeSpecimen.id}
+                  onSelect={(id) => luminescenceWorkspace.setActiveSpecimenId(id)}
+                  onAddFiles={(files) => {
+                    void handleLuminescenceFilesAdded(files);
+                  }}
+                  onCycleColor={luminescenceWorkspace.cycleSpecimenColor}
+                  onRename={luminescenceWorkspace.renameSpecimen}
+                  onToggleVisible={luminescenceWorkspace.toggleSpecimenVisibility}
+                  onToggleIncludeInStats={
+                    luminescenceWorkspace.toggleSpecimenIncludeInStats
+                  }
+                  onRemove={luminescenceWorkspace.removeSpecimen}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <SidebarSection
+                  title="Arquivo & Mapeamento"
+                  badge={`${luminescenceWorkspace.activeSpecimen.parsedTable.rowCount}×${luminescenceWorkspace.activeSpecimen.parsedTable.columns.length}`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-[#1A2234]/70">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {luminescenceWorkspace.activeSpecimen.parsedTable.fileName}
+                        </div>
+                        <div className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {luminescenceWorkspace.activeSpecimen.parsedTable.encoding} ·{' '}
+                          {(
+                            luminescenceWorkspace.activeSpecimen.rawPreview
+                              .fileSizeBytes / 1024
+                          )
+                            .toFixed(1)
+                            .replace('.', ',')}{' '}
+                          KB
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => luminescenceFilePickerRef.current?.click()}
+                          title="Substituir o arquivo desta amostra"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestNewSession}
+                          title="Voltar à tela inicial e exemplos"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          ref={luminescenceFilePickerRef}
+                          type="file"
+                          accept={SCIENTIFIC_FILE_ACCEPT}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file && luminescenceWorkspace.activeSpecimen) {
+                              const targetId = luminescenceWorkspace.activeSpecimen.id;
+                              void readScientificFile(file).then((result) => {
+                                luminescenceWorkspace.replaceSpecimenFile(
+                                  targetId,
+                                  result.fileName,
+                                  result.text,
+                                  {
+                                    detectedEncoding: result.detectedEncoding,
+                                    fileSizeBytes: result.fileSizeBytes,
+                                    warnings: result.warnings,
+                                  },
+                                );
+                              });
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <RawPreviewDrawer
+                      preview={luminescenceWorkspace.activeSpecimen.rawPreview}
+                      overrides={luminescenceWorkspace.activeSpecimen.parseOptions}
+                      onChangeOverrides={(next) =>
+                        luminescenceWorkspace.updateSpecimenParseOptions(
+                          luminescenceWorkspace.activeSpecimen!.id,
+                          next,
+                        )
+                      }
+                    />
+
+                    {luminescenceWorkspace.activeSpecimen.parsedTable.columns.length > 0 && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo X
+                          </span>
+                          <AppSelect
+                            value={luminescenceWorkspace.activeSpecimen.xColIndex}
+                            onChange={(e) =>
+                              luminescenceWorkspace.updateSpecimenColumns(
+                                luminescenceWorkspace.activeSpecimen!.id,
+                                Number(e.target.value),
+                                luminescenceWorkspace.activeSpecimen!.yColIndex,
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {luminescenceWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </AppSelect>
+                        </label>
+
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo Y
+                          </span>
+                          <AppSelect
+                            value={luminescenceWorkspace.activeSpecimen.yColIndex}
+                            onChange={(e) =>
+                              luminescenceWorkspace.updateSpecimenColumns(
+                                luminescenceWorkspace.activeSpecimen!.id,
+                                luminescenceWorkspace.activeSpecimen!.xColIndex,
+                                Number(e.target.value),
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                          >
+                            {luminescenceWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </AppSelect>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </SidebarSection>
+
+                <LuminescenceParamsPanel
+                  params={luminescenceWorkspace.activeSpecimen.params}
+                  detectedPeaks={
+                    luminescenceWorkspace.activeSpecimen.result?.spectrum?.peaks ?? []
+                  }
+                  allSpecimens={luminescenceWorkspace.specimens}
+                  onChangeParams={(nextParams) => {
+                    const prevMode = luminescenceWorkspace.activeSpecimen!.params.mode;
+                    if (nextParams.mode !== prevMode) {
+                      setLuminescencePlotOptions((prev) => ({
+                        ...prev,
+                        lifetimeLogY: nextParams.logScaleY,
+                        axisLimits: {
+                          xMin: null,
+                          xMax: null,
+                          yMin: null,
+                          yMax: null,
+                        },
+                      }));
+                    } else if (
+                      nextParams.logScaleY !==
+                      luminescenceWorkspace.activeSpecimen!.params.logScaleY
+                    ) {
+                      setLuminescencePlotOptions((prev) => ({
+                        ...prev,
+                        lifetimeLogY: nextParams.logScaleY,
+                      }));
+                    }
+                    luminescenceWorkspace.updateSpecimenParams(
+                      luminescenceWorkspace.activeSpecimen!.id,
+                      nextParams,
+                    );
+                  }}
+                  onApplyToAll={
+                    luminescenceWorkspace.specimens.length >= 2
+                      ? () =>
+                          luminescenceWorkspace.applyParamsToAll(
+                            luminescenceWorkspace.activeSpecimen!.id,
+                          )
+                      : undefined
+                  }
+                  onBuildQuenchingFromBatch={(entries, unit, extractMode, targetWl) => {
+                    const created =
+                      luminescenceWorkspace.createQuenchingFromSpectrumBatch(
+                        entries,
+                        unit,
+                        extractMode,
+                        targetWl,
+                      );
+                    if (created) {
+                      setLuminescencePlotOptions((prev) => ({
+                        ...prev,
+                        title: created.name,
+                        quenchingView: 'stern_volmer',
+                        axisLimits: {
+                          xMin: null,
+                          xMax: null,
+                          yMin: null,
+                          yMax: null,
+                        },
+                      }));
+                    }
+                  }}
+                />
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                {luminescenceWorkspace.activeSpecimen.result && (
+                  <LuminescenceResultsCards
+                    sampleName={luminescenceWorkspace.activeSpecimen.name}
+                    result={luminescenceWorkspace.activeSpecimen.result}
+                  />
+                )}
+
+                <LuminescencePlotSvg
+                  ref={luminescenceSvgRef}
+                  series={luminescencePlotSeries}
+                  options={luminescencePlotOptions}
+                  onChangeOptions={setLuminescencePlotOptions}
+                  activeSampleName={luminescenceWorkspace.activeSpecimen.name}
+                />
+
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Luminescência"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        { id: 'details', label: 'Resultados & Diagnóstico' },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = luminescenceActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setLuminescenceActiveTab(tab.id)}
+                          className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {luminescenceActiveTab === 'details' && (
+                      <div className="space-y-4">
+                        {luminescenceWorkspace.activeSpecimen.result && (
+                          <LuminescenceDataTable
+                            sampleName={luminescenceWorkspace.activeSpecimen.name}
+                            result={luminescenceWorkspace.activeSpecimen.result}
+                          />
+                        )}
+                        <WarningsPanel warnings={combinedLuminescenceWarnings} />
+                      </div>
+                    )}
+
+                    {luminescenceActiveTab === 'export' &&
+                      (luminescenceWorkspace.activeSpecimen.result ? (
+                        <LuminescenceExportPanel
+                          svgRef={luminescenceSvgRef}
+                          sampleName={luminescenceWorkspace.activeSpecimen.name}
+                          result={luminescenceWorkspace.activeSpecimen.result}
+                          title={luminescencePlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setLuminescencePlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os erros de entrada/parâmetros da amostra ativa para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {luminescenceActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={luminescenceMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isRaman ? (
           !ramanWorkspace.activeSpecimen ? (
             <WelcomeLanding
               techniqueId="raman"
@@ -1123,7 +1924,7 @@ export function App() {
                           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                             Eixo X (Δν̃ cm⁻¹)
                           </span>
-                          <select
+                          <AppSelect
                             value={ramanWorkspace.activeSpecimen.xColIndex}
                             onChange={(e) =>
                               ramanWorkspace.updateSpecimenColumns(
@@ -1142,14 +1943,14 @@ export function App() {
                                 </option>
                               ),
                             )}
-                          </select>
+                          </AppSelect>
                         </label>
 
                         <label className="block">
                           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                             Eixo Y (Intensidade)
                           </span>
-                          <select
+                          <AppSelect
                             value={ramanWorkspace.activeSpecimen.yColIndex}
                             onChange={(e) =>
                               ramanWorkspace.updateSpecimenColumns(
@@ -1168,7 +1969,7 @@ export function App() {
                                 </option>
                               ),
                             )}
-                          </select>
+                          </AppSelect>
                         </label>
                       </div>
                     )}
@@ -1589,7 +2390,7 @@ export function App() {
                           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                             Eixo X (ν̃ cm⁻¹)
                           </span>
-                          <select
+                          <AppSelect
                             value={ftirWorkspace.activeSpecimen.xColIndex}
                             onChange={(e) =>
                               ftirWorkspace.updateSpecimenColumns(
@@ -1608,14 +2409,14 @@ export function App() {
                                 </option>
                               ),
                             )}
-                          </select>
+                          </AppSelect>
                         </label>
 
                         <label className="block">
                           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                             Eixo Y (%T / A)
                           </span>
-                          <select
+                          <AppSelect
                             value={ftirWorkspace.activeSpecimen.yColIndex}
                             onChange={(e) =>
                               ftirWorkspace.updateSpecimenColumns(
@@ -1634,7 +2435,7 @@ export function App() {
                                 </option>
                               ),
                             )}
-                          </select>
+                          </AppSelect>
                         </label>
                       </div>
                     )}
@@ -1883,7 +2684,7 @@ export function App() {
                           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                             Eixo X (2θ)
                           </span>
-                          <select
+                          <AppSelect
                             value={xrdWorkspace.activeSpecimen.xColIndex}
                             onChange={(e) =>
                               xrdWorkspace.updateSpecimenColumns(
@@ -1902,14 +2703,14 @@ export function App() {
                                 </option>
                               ),
                             )}
-                          </select>
+                          </AppSelect>
                         </label>
 
                         <label className="block">
                           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                             Eixo Y (Intensidade)
                           </span>
-                          <select
+                          <AppSelect
                             value={xrdWorkspace.activeSpecimen.yColIndex}
                             onChange={(e) =>
                               xrdWorkspace.updateSpecimenColumns(
@@ -1928,7 +2729,7 @@ export function App() {
                                 </option>
                               ),
                             )}
-                          </select>
+                          </AppSelect>
                         </label>
                       </div>
                     )}

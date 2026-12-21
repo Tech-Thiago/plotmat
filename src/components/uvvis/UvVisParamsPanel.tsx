@@ -8,7 +8,7 @@ import type {
   UvVisQuantity,
   UvVisTaucBaselineMode,
 } from '../../modules/uvvis/index.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 
 export interface UvVisParamsPanelProps {
@@ -153,7 +153,7 @@ export function UvVisParamsPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Eixo X (λ)
             </span>
-            <select
+            <AppSelect
               value={xColIndex}
               onChange={(e) =>
                 onChangeColumns(Number(e.target.value), yColIndex, false)
@@ -166,14 +166,14 @@ export function UvVisParamsPanel({
                   {col.unit ? ` (${col.unit})` : ''}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Eixo Y (Sinal)
             </span>
-            <select
+            <AppSelect
               value={yColIndex}
               onChange={(e) =>
                 onChangeColumns(xColIndex, Number(e.target.value), true)
@@ -186,7 +186,7 @@ export function UvVisParamsPanel({
                   {col.unit ? ` (${col.unit})` : ''}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
         </div>
 
@@ -194,7 +194,7 @@ export function UvVisParamsPanel({
           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
             Grandeza medida
           </span>
-          <select
+          <AppSelect
             value={params.quantity}
             onChange={(e) =>
               onChangeParams({
@@ -209,7 +209,7 @@ export function UvVisParamsPanel({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
       </div>
 
@@ -261,7 +261,7 @@ export function UvVisParamsPanel({
           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
             Correção de linha de base
           </span>
-          <select
+          <AppSelect
             value={params.baselineMode}
             onChange={(e) =>
               onChangeParams({
@@ -276,7 +276,7 @@ export function UvVisParamsPanel({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
 
         <div className="rounded-md border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-[#1A2234]/50">
@@ -297,7 +297,7 @@ export function UvVisParamsPanel({
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Janela (pontos)
                 </span>
-                <select
+                <AppSelect
                   value={params.smoothing.window}
                   onChange={(e) =>
                     onChangeParams({
@@ -315,14 +315,14 @@ export function UvVisParamsPanel({
                       {w} pontos
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Ordem polinomial
                 </span>
-                <select
+                <AppSelect
                   value={params.smoothing.polyOrder}
                   onChange={(e) =>
                     onChangeParams({
@@ -340,7 +340,7 @@ export function UvVisParamsPanel({
                       Grau {p}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
             </div>
           )}
@@ -368,7 +368,7 @@ export function UvVisParamsPanel({
               <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                 Tipo de transição eletrônica
               </span>
-              <select
+              <AppSelect
                 value={params.taucTransition}
                 onChange={(e) =>
                   onChangeParams({
@@ -383,7 +383,7 @@ export function UvVisParamsPanel({
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
 
             {!isReflectance && (
@@ -483,7 +483,7 @@ export function UvVisParamsPanel({
                 <span className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-200">
                   Extrapolação Tauc
                 </span>
-                <select
+                <AppSelect
                   value={taucBaselineMode}
                   onChange={(e) =>
                     onChangeParams({
@@ -495,7 +495,7 @@ export function UvVisParamsPanel({
                 >
                   <option value="zero">Eixo zero (padrão)</option>
                   <option value="makula">Linha de base (Makuła 2018)</option>
-                </select>
+                </AppSelect>
               </label>
 
               {taucBaselineMode === 'makula' && (

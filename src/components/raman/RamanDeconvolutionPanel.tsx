@@ -21,7 +21,7 @@ import {
   type RamanResult,
   type ResolvedRamanParams,
 } from '../../modules/raman/index.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 import { formatDisplayNumber } from '../upload/localeNumber.ts';
 
@@ -280,7 +280,7 @@ export function RamanDeconvolutionPanel({
           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
             Perfil padrão
           </span>
-          <select
+          <AppSelect
             value={deconvParams.defaultProfile}
             onChange={(e) => {
               const nextProfile = e.target.value as RamanPeakProfile;
@@ -305,14 +305,14 @@ export function RamanDeconvolutionPanel({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
 
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
             Linha de base local
           </span>
-          <select
+          <AppSelect
             value={deconvParams.localBaseline}
             onChange={(e) =>
               updateDeconv({
@@ -326,7 +326,7 @@ export function RamanDeconvolutionPanel({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
       </div>
 
@@ -467,7 +467,7 @@ export function RamanDeconvolutionPanel({
                   </div>
 
                   <div className="col-span-2">
-                    <select
+                    <AppSelect
                       value={seed.profile}
                       onChange={(e) => {
                         const nextProfile = e.target.value as RamanPeakProfile;
@@ -486,7 +486,7 @@ export function RamanDeconvolutionPanel({
                       <option value="pseudo_voigt">p-Voigt</option>
                       <option value="lorentzian">Lorentz</option>
                       <option value="gaussian">Gauss</option>
-                    </select>
+                    </AppSelect>
                   </div>
 
                   <div className="col-span-1 flex justify-end">

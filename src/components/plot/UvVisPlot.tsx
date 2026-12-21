@@ -12,7 +12,7 @@ import {
   sanitizeFileNameBase,
 } from '../../core/export/index.ts';
 import type { UvVisComputeResult } from '../../modules/uvvis/index.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 import { formatDisplayNumber } from '../upload/localeNumber.ts';
 import {
@@ -781,7 +781,7 @@ export function UvVisPlot({
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Posição da legenda
                 </span>
-                <select
+                <AppSelect
                   value={config.legendPosition}
                   onChange={(e) =>
                     onChangeConfig({
@@ -796,14 +796,14 @@ export function UvVisPlot({
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Espessura da curva
                 </span>
-                <select
+                <AppSelect
                   value={String(config.lineWidth)}
                   onChange={(e) =>
                     onChangeConfig({
@@ -818,7 +818,7 @@ export function UvVisPlot({
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
             </div>
 

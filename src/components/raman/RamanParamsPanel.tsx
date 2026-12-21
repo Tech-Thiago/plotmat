@@ -9,7 +9,7 @@ import {
   type RamanPeak,
   type ResolvedRamanParams,
 } from '../../modules/raman/index.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 import { formatDisplayNumber } from '../upload/localeNumber.ts';
 
@@ -335,7 +335,7 @@ export function RamanParamsPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Linha de base (fluorescência)
             </span>
-            <select
+            <AppSelect
               value={params.baselineMethod}
               onChange={(e) =>
                 onChangeParams({
@@ -350,7 +350,7 @@ export function RamanParamsPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           {params.baselineMethod === 'asls' && (
@@ -359,7 +359,7 @@ export function RamanParamsPanel({
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Suavidade log₁₀(λ)
                 </span>
-                <select
+                <AppSelect
                   value={params.aslsLambdaExp}
                   onChange={(e) =>
                     onChangeParams({
@@ -374,14 +374,14 @@ export function RamanParamsPanel({
                       10^{formatDisplayNumber(exp, exp % 1 === 0 ? 0 : 1)}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Assimetria (p)
                 </span>
-                <select
+                <AppSelect
                   value={params.aslsP}
                   onChange={(e) =>
                     onChangeParams({
@@ -396,7 +396,7 @@ export function RamanParamsPanel({
                       {formatDisplayNumber(pVal, 3)}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
             </div>
           )}
@@ -407,7 +407,7 @@ export function RamanParamsPanel({
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Grau polinomial
                 </span>
-                <select
+                <AppSelect
                   value={params.baselinePolyOrder}
                   onChange={(e) =>
                     onChangeParams({
@@ -422,7 +422,7 @@ export function RamanParamsPanel({
                       Grau {deg}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
@@ -527,7 +527,7 @@ export function RamanParamsPanel({
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Janela (pontos)
                   </span>
-                  <select
+                  <AppSelect
                     value={params.smoothing.windowSize}
                     onChange={(e) =>
                       onChangeParams({
@@ -545,14 +545,14 @@ export function RamanParamsPanel({
                         {w} pontos
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
 
                 <label className="block">
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Ordem polinomial
                   </span>
-                  <select
+                  <AppSelect
                     value={params.smoothing.polyOrder}
                     onChange={(e) =>
                       onChangeParams({
@@ -570,7 +570,7 @@ export function RamanParamsPanel({
                         Grau {p}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
               </div>
             )}
@@ -581,7 +581,7 @@ export function RamanParamsPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Normalização
             </span>
-            <select
+            <AppSelect
               value={params.normalization}
               onChange={(e) =>
                 onChangeParams({
@@ -596,7 +596,7 @@ export function RamanParamsPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           {params.normalization === 'reference_peak' && (
@@ -832,7 +832,7 @@ export function RamanParamsPanel({
                       <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                         Selecionar Pico 1 (numerador)
                       </span>
-                      <select
+                      <AppSelect
                         value={matchedPeak1Idx >= 0 ? String(matchedPeak1Idx) : ''}
                         onChange={(e) => {
                           if (e.target.value === '') return;
@@ -861,14 +861,14 @@ export function RamanParamsPanel({
                               : ''}
                           </option>
                         ))}
-                      </select>
+                      </AppSelect>
                     </label>
 
                     <label className="block">
                       <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                         Selecionar Pico 2 (denominador)
                       </span>
-                      <select
+                      <AppSelect
                         value={matchedPeak2Idx >= 0 ? String(matchedPeak2Idx) : ''}
                         onChange={(e) => {
                           if (e.target.value === '') return;
@@ -897,7 +897,7 @@ export function RamanParamsPanel({
                               : ''}
                           </option>
                         ))}
-                      </select>
+                      </AppSelect>
                     </label>
                   </div>
                 )}

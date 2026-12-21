@@ -1,3 +1,4 @@
+import { AppSelect } from '../ui/index.ts';
 import type { ParsedColumn } from '../../core/types/index.ts';
 import {
   computeCrossSectionAreaMm2,
@@ -128,7 +129,7 @@ export function ColumnMappingPanel({
               ? 'Eixo X (Deslocamento)'
               : 'Eixo X (Deformação)'}
           </span>
-          <select
+          <AppSelect
             value={mapping.xColIndex}
             disabled={columns.length === 0}
             onChange={(e) =>
@@ -145,7 +146,7 @@ export function ColumnMappingPanel({
                 {col.unit ? ` (${col.unit})` : ''}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
 
         <label className="block">
@@ -153,7 +154,7 @@ export function ColumnMappingPanel({
             Unidade X
           </span>
           {mapping.inputMode === 'force-displacement' ? (
-            <select
+            <AppSelect
               value={mapping.xUnit}
               onChange={(e) =>
                 onChangeMapping({
@@ -166,9 +167,9 @@ export function ColumnMappingPanel({
               <option value="mm">mm</option>
               <option value="cm">cm</option>
               <option value="m">m</option>
-            </select>
+            </AppSelect>
           ) : (
-            <select
+            <AppSelect
               value={mapping.xUnit}
               onChange={(e) =>
                 onChangeMapping({
@@ -180,7 +181,7 @@ export function ColumnMappingPanel({
             >
               <option value="mm/mm">mm/mm</option>
               <option value="%">%</option>
-            </select>
+            </AppSelect>
           )}
         </label>
 
@@ -190,7 +191,7 @@ export function ColumnMappingPanel({
               ? 'Eixo Y (Força)'
               : 'Eixo Y (Tensão)'}
           </span>
-          <select
+          <AppSelect
             value={mapping.yColIndex}
             disabled={columns.length === 0}
             onChange={(e) =>
@@ -207,7 +208,7 @@ export function ColumnMappingPanel({
                 {col.unit ? ` (${col.unit})` : ''}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
 
         <label className="block">
@@ -215,7 +216,7 @@ export function ColumnMappingPanel({
             Unidade Y
           </span>
           {mapping.inputMode === 'force-displacement' ? (
-            <select
+            <AppSelect
               value={mapping.yUnit}
               onChange={(e) =>
                 onChangeMapping({
@@ -228,9 +229,9 @@ export function ColumnMappingPanel({
               <option value="N">N</option>
               <option value="kN">kN</option>
               <option value="kgf">kgf</option>
-            </select>
+            </AppSelect>
           ) : (
-            <select
+            <AppSelect
               value={mapping.yUnit}
               onChange={(e) =>
                 onChangeMapping({
@@ -244,7 +245,7 @@ export function ColumnMappingPanel({
               <option value="GPa">GPa</option>
               <option value="kPa">kPa</option>
               <option value="Pa">Pa</option>
-            </select>
+            </AppSelect>
           )}
         </label>
       </div>
@@ -322,7 +323,7 @@ export function SpecimenGeometryPanel({
           <span className="mb-1 block text-[13px] font-medium text-slate-600 dark:text-slate-300">
             Unidade
           </span>
-          <select
+          <AppSelect
             value={mapping.gaugeLengthUnit}
             onChange={(e) =>
               onChangeMapping({
@@ -335,7 +336,7 @@ export function SpecimenGeometryPanel({
             <option value="mm">mm</option>
             <option value="cm">cm</option>
             <option value="m">m</option>
-          </select>
+          </AppSelect>
         </label>
       </div>
 
@@ -409,7 +410,7 @@ export function SpecimenGeometryPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Unid.
             </span>
-            <select
+            <AppSelect
               value={mapping.geometry.unit}
               onChange={(e) =>
                 mapping.geometry.type === 'rectangular' &&
@@ -426,7 +427,7 @@ export function SpecimenGeometryPanel({
               <option value="mm">mm</option>
               <option value="cm">cm</option>
               <option value="m">m</option>
-            </select>
+            </AppSelect>
           </label>
         </div>
       )}
@@ -455,7 +456,7 @@ export function SpecimenGeometryPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Unidade
             </span>
-            <select
+            <AppSelect
               value={mapping.geometry.unit}
               onChange={(e) =>
                 mapping.geometry.type === 'circular' &&
@@ -472,7 +473,7 @@ export function SpecimenGeometryPanel({
               <option value="mm">mm</option>
               <option value="cm">cm</option>
               <option value="m">m</option>
-            </select>
+            </AppSelect>
           </label>
         </div>
       )}
@@ -501,7 +502,7 @@ export function SpecimenGeometryPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Unidade
             </span>
-            <select
+            <AppSelect
               value={mapping.geometry.unit}
               onChange={(e) =>
                 mapping.geometry.type === 'direct' &&
@@ -518,7 +519,7 @@ export function SpecimenGeometryPanel({
               <option value="mm2">mm²</option>
               <option value="cm2">cm²</option>
               <option value="m2">m²</option>
-            </select>
+            </AppSelect>
           </label>
         </div>
       )}

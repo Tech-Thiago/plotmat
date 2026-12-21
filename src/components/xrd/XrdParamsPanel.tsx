@@ -9,7 +9,7 @@ import {
   type XrdPeakProfile,
   type XrdRadiation,
 } from '../../modules/xrd/index.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 
 export interface XrdParamsPanelProps {
@@ -157,7 +157,7 @@ export function XrdParamsPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Fonte de raios X
             </span>
-            <select
+            <AppSelect
               value={params.radiation}
               onChange={(e) => {
                 const nextRad = e.target.value as XrdRadiation;
@@ -179,7 +179,7 @@ export function XrdParamsPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           {params.radiation === 'custom' && (
@@ -248,7 +248,7 @@ export function XrdParamsPanel({
               <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                 Linha de base
               </span>
-              <select
+              <AppSelect
                 value={params.baselineMethod}
                 onChange={(e) =>
                   onChangeParams({
@@ -263,7 +263,7 @@ export function XrdParamsPanel({
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
 
             {params.baselineMethod === 'snip' && (
@@ -310,7 +310,7 @@ export function XrdParamsPanel({
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Janela (pontos)
                   </span>
-                  <select
+                  <AppSelect
                     value={params.smoothing.windowSize}
                     onChange={(e) =>
                       onChangeParams({
@@ -328,14 +328,14 @@ export function XrdParamsPanel({
                         {w} pontos
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
 
                 <label className="block">
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Ordem polinomial
                   </span>
-                  <select
+                  <AppSelect
                     value={params.smoothing.polyOrder}
                     onChange={(e) =>
                       onChangeParams({
@@ -353,7 +353,7 @@ export function XrdParamsPanel({
                         Grau {p}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
               </div>
             )}
@@ -385,7 +385,7 @@ export function XrdParamsPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Normalização
             </span>
-            <select
+            <AppSelect
               value={params.normalization}
               onChange={(e) =>
                 onChangeParams({
@@ -400,7 +400,7 @@ export function XrdParamsPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
         </div>
       </CollapsibleCard>
@@ -448,7 +448,7 @@ export function XrdParamsPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Perfil de ajuste local
             </span>
-            <select
+            <AppSelect
               value={params.peakProfile}
               onChange={(e) =>
                 onChangeParams({
@@ -463,7 +463,7 @@ export function XrdParamsPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           {/* Subseção recolhível fechada por padrão */}
@@ -532,7 +532,7 @@ export function XrdParamsPanel({
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Correção de alargamento
                   </span>
-                  <select
+                  <AppSelect
                     value={params.broadeningCorrection}
                     onChange={(e) =>
                       onChangeParams({
@@ -548,7 +548,7 @@ export function XrdParamsPanel({
                         {opt.label}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
               </div>
             )}

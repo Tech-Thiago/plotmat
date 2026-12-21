@@ -9,7 +9,7 @@ import type {
   FtirNormalization,
   ResolvedFtirParams,
 } from '../../modules/ftir/index.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
 
 export interface FtirParamsPanelProps {
@@ -175,7 +175,7 @@ export function FtirParamsPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Modo de entrada
             </span>
-            <select
+            <AppSelect
               value={params.inputMode}
               onChange={(e) =>
                 onChangeParams({
@@ -190,14 +190,14 @@ export function FtirParamsPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Exibição no gráfico
             </span>
-            <select
+            <AppSelect
               value={params.displayMode}
               onChange={(e) =>
                 onChangeParams({
@@ -212,7 +212,7 @@ export function FtirParamsPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -261,7 +261,7 @@ export function FtirParamsPanel({
               <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                 Linha de base (em Absorbância)
               </span>
-              <select
+              <AppSelect
                 value={params.baselineMethod}
                 onChange={(e) =>
                   onChangeParams({
@@ -276,7 +276,7 @@ export function FtirParamsPanel({
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
 
             {params.baselineMethod === 'snip' && (
@@ -375,7 +375,7 @@ export function FtirParamsPanel({
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Janela (pontos)
                   </span>
-                  <select
+                  <AppSelect
                     value={params.smoothing.windowSize}
                     onChange={(e) =>
                       onChangeParams({
@@ -393,14 +393,14 @@ export function FtirParamsPanel({
                         {w} pontos
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
 
                 <label className="block">
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Ordem polinomial
                   </span>
-                  <select
+                  <AppSelect
                     value={params.smoothing.polyOrder}
                     onChange={(e) =>
                       onChangeParams({
@@ -418,7 +418,7 @@ export function FtirParamsPanel({
                         Grau {p}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
               </div>
             )}
@@ -435,7 +435,7 @@ export function FtirParamsPanel({
               <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                 Normalização
               </span>
-              <select
+              <AppSelect
                 value={params.normalization}
                 onChange={(e) => {
                   const nextNorm = e.target.value as FtirNormalization;
@@ -455,7 +455,7 @@ export function FtirParamsPanel({
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
 
             {params.normalization === 'band' && (
@@ -524,7 +524,7 @@ export function FtirParamsPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Perfil de ajuste local
             </span>
-            <select
+            <AppSelect
               value={params.bandProfile}
               onChange={(e) =>
                 onChangeParams({
@@ -539,7 +539,7 @@ export function FtirParamsPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           {/* Razão de Bandas (recolhível, fechada por padrão) */}
@@ -607,7 +607,7 @@ export function FtirParamsPanel({
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Modo de cálculo
                   </span>
-                  <select
+                  <AppSelect
                     value={params.bandRatio.mode}
                     onChange={(e) =>
                       onChangeParams({
@@ -625,7 +625,7 @@ export function FtirParamsPanel({
                         {opt.label}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
 
                 <div>

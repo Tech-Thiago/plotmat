@@ -20,7 +20,7 @@ import type {
   ThermalMode,
   ThermalTemperatureUnit,
 } from '../../modules/thermal/index.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import {
   DecimalInput,
   RawPreviewDrawer,
@@ -369,7 +369,7 @@ export function ThermalParamsPanel({
                     <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                       Eixo X (Temperatura)
                     </span>
-                    <select
+                    <AppSelect
                       value={activeSpecimen.xColIndex}
                       onChange={(e) =>
                         onChangeColumns(
@@ -386,7 +386,7 @@ export function ThermalParamsPanel({
                           {col.unit ? ` (${col.unit})` : ''}
                         </option>
                       ))}
-                    </select>
+                    </AppSelect>
                   </label>
 
                   <label className="block">
@@ -395,7 +395,7 @@ export function ThermalParamsPanel({
                         ? 'Eixo Y (Massa)'
                         : 'Eixo Y (Fluxo de Calor)'}
                     </span>
-                    <select
+                    <AppSelect
                       value={activeSpecimen.yColIndex}
                       onChange={(e) =>
                         onChangeColumns(
@@ -412,7 +412,7 @@ export function ThermalParamsPanel({
                           {col.unit ? ` (${col.unit})` : ''}
                         </option>
                       ))}
-                    </select>
+                    </AppSelect>
                   </label>
                 </div>
               )}
@@ -427,7 +427,7 @@ export function ThermalParamsPanel({
             <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
               Unidade de temperatura na entrada
             </span>
-            <select
+            <AppSelect
               value={params.temperatureUnit}
               onChange={(e) =>
                 onChangeParams({
@@ -442,7 +442,7 @@ export function ThermalParamsPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           </label>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -493,7 +493,7 @@ export function ThermalParamsPanel({
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Janela (pontos)
                   </span>
-                  <select
+                  <AppSelect
                     value={params.smoothing.windowSize}
                     onChange={(e) =>
                       onChangeParams({
@@ -511,14 +511,14 @@ export function ThermalParamsPanel({
                         {w} pontos
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
 
                 <label className="block">
                   <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Ordem polinomial
                   </span>
-                  <select
+                  <AppSelect
                     value={params.smoothing.polyOrder}
                     onChange={(e) =>
                       onChangeParams({
@@ -536,7 +536,7 @@ export function ThermalParamsPanel({
                         Grau {p}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
               </div>
             )}
@@ -552,7 +552,7 @@ export function ThermalParamsPanel({
               <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                 Unidade de massa na entrada
               </span>
-              <select
+              <AppSelect
                 value={params.massUnit}
                 onChange={(e) =>
                   onChangeParams({
@@ -567,7 +567,7 @@ export function ThermalParamsPanel({
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -575,7 +575,7 @@ export function ThermalParamsPanel({
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Janela DTG (pts)
                 </span>
-                <select
+                <AppSelect
                   value={params.dtgWindowSize}
                   onChange={(e) =>
                     onChangeParams({
@@ -590,7 +590,7 @@ export function ThermalParamsPanel({
                       {w} pontos
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               <label className="block">
@@ -634,7 +634,7 @@ export function ThermalParamsPanel({
               <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                 Convenção do fluxo de calor
               </span>
-              <select
+              <AppSelect
                 value={params.heatFlowConvention}
                 onChange={(e) =>
                   onChangeParams({
@@ -650,7 +650,7 @@ export function ThermalParamsPanel({
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
 
             <div
@@ -664,7 +664,7 @@ export function ThermalParamsPanel({
                 <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                   Unidade do sinal
                 </span>
-                <select
+                <AppSelect
                   value={normalizedHeatFlowUnit}
                   onChange={(e) =>
                     onChangeParams({
@@ -679,7 +679,7 @@ export function ThermalParamsPanel({
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
 
               {normalizedHeatFlowUnit === 'mW' && (

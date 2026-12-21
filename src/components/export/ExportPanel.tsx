@@ -1,3 +1,4 @@
+import { AppSelect } from '../ui/index.ts';
 import {
   Check,
   ChevronDown,
@@ -319,7 +320,7 @@ export function ExportPanel({
           <span className="mb-1 block text-[13px] font-medium text-slate-600 dark:text-slate-300">
             Formato / Dimensões da figura
           </span>
-          <select
+          <AppSelect
             value={config.presetId}
             onChange={(e) => handlePresetChange(e.target.value as DimensionPresetId)}
             className={INPUT_CLS}
@@ -330,7 +331,7 @@ export function ExportPanel({
               </option>
             ))}
             <option value="custom">Personalizado (mm)</option>
-          </select>
+          </AppSelect>
         </label>
 
         <label className="block">
@@ -427,7 +428,7 @@ export function ExportPanel({
               }}
               className="w-full tabular-nums rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm leading-snug text-slate-900 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100"
             />
-            <select
+            <AppSelect
               value={config.dpi}
               aria-label="Resolução PNG em DPI"
               onChange={(e) =>
@@ -440,7 +441,7 @@ export function ExportPanel({
             >
               <option value={300}>300 DPI</option>
               <option value={600}>600 DPI</option>
-            </select>
+            </AppSelect>
           </div>
         </label>
 
@@ -448,7 +449,7 @@ export function ExportPanel({
           <span className="mb-1 block text-[13px] font-medium text-slate-600 dark:text-slate-300">
             Padrão CSV
           </span>
-          <select
+          <AppSelect
             value={config.csvLocale}
             onChange={(e) =>
               onChangeConfig({
@@ -460,7 +461,7 @@ export function ExportPanel({
           >
             <option value="pt-BR">Excel pt-BR (; e ,)</option>
             <option value="en-US">Internacional (, e .)</option>
-          </select>
+          </AppSelect>
         </label>
       </div>
 

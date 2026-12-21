@@ -25,6 +25,14 @@
     font-family: var(--font-sans);
   }
 
+  /* Regra defensiva para eventuais <select> nativos sob zoom no Windows */
+  select,
+  select option,
+  select optgroup {
+    font-size: 0.875rem;
+    line-height: 1.375;
+  }
+
   html.dark {
     background-color: #0B0F19;
     color: #f1f5f9;

@@ -7,7 +7,7 @@ import type {
   TensileParams,
   TensileYieldMode,
 } from '../../modules/tensile/index.ts';
-import { Switch } from '../ui/index.ts';
+import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from './DecimalInput.tsx';
 
 export interface TreatmentPanelProps {
@@ -128,7 +128,7 @@ export function TreatmentPanel({
           <span className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
             Método do módulo (E)
           </span>
-          <select
+          <AppSelect
             value={modulusMode}
             onChange={(e) =>
               onChangeParams({
@@ -141,7 +141,7 @@ export function TreatmentPanel({
             <option value="linear">Regressão linear</option>
             <option value="chord">Cordal (ISO 527)</option>
             <option value="secant">Secante (ASTM D638)</option>
-          </select>
+          </AppSelect>
         </label>
 
         {modulusMode === 'linear' && (
@@ -328,7 +328,7 @@ export function TreatmentPanel({
             <span className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
               Critério de escoamento
             </span>
-            <select
+            <AppSelect
               value={yieldMode}
               onChange={(e) =>
                 onChangeParams({
@@ -341,7 +341,7 @@ export function TreatmentPanel({
               <option value="offset">Offset 0,2%</option>
               <option value="zero_slope">Tangente nula (Polímeros)</option>
               <option value="luders">Superior / Inferior (Lüders)</option>
-            </select>
+            </AppSelect>
           </label>
 
           {yieldMode === 'offset' && (
