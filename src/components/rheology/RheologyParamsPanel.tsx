@@ -54,8 +54,8 @@ export function RheologyParamsPanel({
       </div>
 
       {/* Seletor de modo */}
-      <div className="grid grid-cols-2 gap-1.5">
-        {MODE_OPTIONS.map((m) => {
+      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+        {MODE_OPTIONS.map((m, idx) => {
           const active = params.mode === m.id;
           return (
             <button
@@ -63,6 +63,8 @@ export function RheologyParamsPanel({
               type="button"
               onClick={() => update({ mode: m.id })}
               className={`rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors ${
+                idx === 2 ? 'sm:col-span-2' : ''
+              } ${
                 active
                   ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-sky-400 dark:bg-sky-950/40 dark:text-sky-300'
                   : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1A2234]/60 dark:text-slate-300 dark:hover:bg-[#1A2234]'

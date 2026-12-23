@@ -60,7 +60,11 @@ export function buildRheologyCsvMetadataHeader(
   const lines: string[] = [
     '# PlotMat — Protocolo Reprodutivel de Analise Reologica',
     `# Amostra: ${sampleName}`,
-    `# Modo: ${result.mode === 'flow' ? 'Curva de Fluxo / Viscosidade (Cisalhamento Estacionario)' : 'Ensaio Oscilatorio (Viscoelasticidade)'}`,
+    `# Modo: ${
+      result.mode === 'flow'
+        ? 'Curva de Fluxo / Viscosidade (Cisalhamento Estacionario)'
+        : 'Ensaio Oscilatorio (Viscoelasticidade)'
+    }`,
     `# Pontos validos: ${result.pointCount}`,
   ];
 

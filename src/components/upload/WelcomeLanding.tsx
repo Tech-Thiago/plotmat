@@ -2,6 +2,10 @@ import { ArrowRight, FileSpreadsheet, ShieldCheck, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { SCIENTIFIC_FILE_ACCEPT } from '../../core/parser/index.ts';
 import {
+  EPR_SAMPLE_PRESETS,
+  type EprSamplePreset,
+} from '../../modules/epr/index.ts';
+import {
   FTIR_SAMPLE_PRESETS,
   type FtirSamplePreset,
 } from '../../modules/ftir/index.ts';
@@ -30,6 +34,10 @@ import {
   type UvVisSamplePreset,
 } from '../../modules/uvvis/index.ts';
 import {
+  VISCOMETRY_SAMPLE_PRESETS,
+  type ViscometrySamplePreset,
+} from '../../modules/viscometry/index.ts';
+import {
   XRD_SAMPLE_PRESETS,
   type XrdSamplePreset,
 } from '../../modules/xrd/index.ts';
@@ -51,6 +59,8 @@ export interface WelcomeLandingProps {
   onSelectLuminescenceSample?: (preset: LuminescenceSamplePreset) => void;
   onSelectTmaDtaSample?: (preset: TmaDtaSamplePreset) => void;
   onSelectRheologySample?: (preset: RheologySamplePreset) => void;
+  onSelectViscometrySample?: (preset: ViscometrySamplePreset) => void;
+  onSelectEprSample?: (preset: EprSamplePreset) => void;
 }
 
 /**
@@ -72,6 +82,8 @@ export function WelcomeLanding({
   onSelectLuminescenceSample,
   onSelectTmaDtaSample,
   onSelectRheologySample,
+  onSelectViscometrySample,
+  onSelectEprSample,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -83,6 +95,8 @@ export function WelcomeLanding({
   const isLuminescence = techniqueId === 'luminescence';
   const isTmaDta = techniqueId === 'tmadta';
   const isRheology = techniqueId === 'rheology';
+  const isViscometry = techniqueId === 'viscometry';
+  const isEpr = techniqueId === 'epr';
 
   const handleFileList = (fileList: FileList | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
@@ -119,7 +133,11 @@ export function WelcomeLanding({
                             ? 'Carregar curva de TMA / Dilatometria ou DTA'
                             : isRheology
                               ? 'Carregar ensaio de Reologia (Fluxo ou Oscilatório)'
-                              : 'Carregar ensaio experimental'}
+                              : isViscometry
+                                ? 'Carregar ensaio de Viscosimetria (Copo Ford · ASTM D1200)'
+                                : isEpr
+                                  ? 'Carregar espectro de Ressonância Paramagnética Eletrônica (CW-EPR / RPE)'
+                                  : 'Carregar ensaio experimental'}
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               {isUvVis
@@ -138,7 +156,11 @@ export function WelcomeLanding({
                             ? 'Importe curvas de dilatometria/TMA (Temperatura × ΔL em µm/mm ou ΔL/L₀ em %/ppm) ou termogramas DTA (Temperatura × ΔT em °C, µV ou mV) para análise de CTE, T_g e eventos endo/exo.'
                             : isRheology
                               ? 'Importe curvas de fluxo/viscosidade (γ̇ × τ ou η) ou ensaios oscilatórios (ω, f, γ ou τ × G′ × G″) de reômetros Anton Paar, TA Instruments, Malvern, Haake ou planilhas.'
-                              : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
+                              : isViscometry
+                                ? 'Importe arquivos CSV do aplicativo de viscosímetro (12 colunas com separação automática de lotes/orifícios) ou planilhas simples (Temperatura × Viscosidade ou Tempo de Escoamento) para auditoria ASTM D1200 e Arrhenius.'
+                                : isEpr
+                                  ? 'Importe espectros CW-EPR (Campo Magnético em mT, G ou T × 1ª Derivada dχ″/dB ou Absorção χ″) de espectrômetros Bruker EMX/ELEXSYS, JEOL, Magnettech ou planilhas.'
+                                  : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -209,7 +231,89 @@ export function WelcomeLanding({
                 : 'md:grid-cols-2'
             }`}
           >
-            {isRheology ? (
+            {isEpr ? (
+              <>
+                {EPR_SAMPLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onSelectEprSample?.(preset)}
+                    className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                          <FileSpreadsheet
+                            className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                            aria-hidden="true"
+                          />
+                          {preset.name}
+                        </span>
+                        <ArrowRight
+                          className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                        {preset.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {preset.badges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                        >
+                          {badge}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                ))}
+              </>
+            ) : isViscometry ? (
+              <>
+                {VISCOMETRY_SAMPLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onSelectViscometrySample?.(preset)}
+                    className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                          <FileSpreadsheet
+                            className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                            aria-hidden="true"
+                          />
+                          {preset.name}
+                        </span>
+                        <ArrowRight
+                          className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                        {preset.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {preset.badges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                        >
+                          {badge}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                ))}
+              </>
+            ) : isRheology ? (
               <>
                 {RHEOLOGY_SAMPLE_PRESETS.map((preset) => (
                   <button

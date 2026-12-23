@@ -9,6 +9,12 @@ export interface SciTextToken {
 
 const SUB_IDENT_RE = /^[A-Za-zÀ-ÿ0-9]+/;
 const SUP_IDENT_RE = /^[+-]?[A-Za-zÀ-ÿ0-9*]+/;
+/**
+ * Matches a short scientific base symbol immediately before `_`:
+ * optional `Δ`/`δ` prefix + single Latin/Greek letter + optional prime(s) (`'`, `′`, `″`),
+ * not preceded by a letter, digit, or `_` (so `snake_case` words are ignored).
+ */
+const SHORT_SCI_BASE_RE = /(?:^|[^A-Za-zÀ-ÿ0-9α-ωΑ-Ω_])[Δδ]?[A-Za-zÀ-ÿα-ωΑ-Ω]['′″]{0,2}$/;
 
 const SUPERSCRIPT_DIGITS: Record<string, string> = {
   '0': '⁰',
@@ -66,13 +72,20 @@ export function parseScientificText(text: string): SciTextToken[] {
         const rest = text.slice(i + 1);
         const match = (script === 'sub' ? SUB_IDENT_RE : SUP_IDENT_RE).exec(rest);
         if (match && match[0].length > 0) {
-          flushNormal();
-          tokens.push({
-            text: match[0],
-            script,
-          });
-          i += 1 + match[0].length;
-          continue;
+          const isValidSub =
+            script !== 'sub' ||
+            (SHORT_SCI_BASE_RE.test(text.slice(0, i)) &&
+              text[i + 1 + match[0].length] !== '_');
+
+          if (isValidSub) {
+            flushNormal();
+            tokens.push({
+              text: match[0],
+              script,
+            });
+            i += 1 + match[0].length;
+            continue;
+          }
         }
       }
     }

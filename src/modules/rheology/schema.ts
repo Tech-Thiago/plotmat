@@ -140,7 +140,7 @@ export const defaultRheologyParams: ResolvedRheologyParams = {
 export interface RheologyInput {
   /** Eixo X: taxa de cisalhamento γ̇ (flow) ou ω/f/γ/τ (oscillatory). */
   rawX: readonly number[];
-  /** Eixo Y1: tensão τ ou viscosidade η (flow) ou módulo de armazenamento G' (oscillatory). */
+  /** Eixo Y1: tensão τ ou viscosidade η (flow) ou G' (oscillatory). */
   rawY: readonly number[];
   /** Eixo Y2: módulo de perda G'' (obrigatório em modo oscillatory). */
   rawY2?: readonly number[];

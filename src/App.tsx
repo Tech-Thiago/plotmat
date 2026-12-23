@@ -49,6 +49,16 @@ import {
   rheologyMethodology,
   type RheologySamplePreset,
 } from './modules/rheology/index.ts';
+import {
+  viscometryMethodology,
+  type ViscometryComparisonEntry,
+  type ViscometrySamplePreset,
+} from './modules/viscometry/index.ts';
+import {
+  eprMethodology,
+  type EprComparisonItem,
+  type EprSamplePreset,
+} from './modules/epr/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import {
   uvvisMethodology,
@@ -65,6 +75,8 @@ import { useRamanWorkspace } from './hooks/useRamanWorkspace.ts';
 import { useThermalWorkspace } from './hooks/useThermalWorkspace.ts';
 import { useTmaDtaWorkspace } from './hooks/useTmaDtaWorkspace.ts';
 import { useRheologyWorkspace } from './hooks/useRheologyWorkspace.ts';
+import { useViscometryWorkspace } from './hooks/useViscometryWorkspace.ts';
+import { useEprWorkspace } from './hooks/useEprWorkspace.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
@@ -132,6 +144,26 @@ import {
   type RheologyPlotSeriesEntry,
 } from './components/rheology/index.ts';
 import {
+  DEFAULT_VISCOMETRY_PLOT_OPTIONS,
+  ViscometryDataTable,
+  ViscometryExportPanel,
+  ViscometryParamsPanel,
+  ViscometryPlotSvg,
+  ViscometryResultsCards,
+  type ViscometryPlotDisplayOptions,
+  type ViscometryPlotSeriesEntry,
+} from './components/viscometry/index.ts';
+import {
+  DEFAULT_EPR_PLOT_OPTIONS,
+  EprDataTable,
+  EprExportPanel,
+  EprParamsPanel,
+  EprPlotSvg,
+  EprResultsCards,
+  type EprPlotDisplayOptions,
+  type EprPlotSeriesEntry,
+} from './components/epr/index.ts';
+import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
   type PublicationPlotConfig as ExportFigureConfig,
@@ -193,6 +225,8 @@ type RamanBottomTabId = 'peaks' | 'export' | 'methodology';
 type LuminescenceBottomTabId = 'details' | 'export' | 'methodology';
 type TmaDtaBottomTabId = 'details' | 'export' | 'methodology';
 type RheologyBottomTabId = 'details' | 'export' | 'methodology';
+type ViscometryBottomTabId = 'details' | 'export' | 'methodology';
+type EprBottomTabId = 'details' | 'export' | 'methodology';
 type UvVisBottomTabId = 'details' | 'export' | 'methodology';
 type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
@@ -319,6 +353,8 @@ export function App() {
   const luminescenceSvgRef = useRef<SVGSVGElement>(null);
   const tmadtaSvgRef = useRef<SVGSVGElement>(null);
   const rheologySvgRef = useRef<SVGSVGElement>(null);
+  const viscometrySvgRef = useRef<SVGSVGElement>(null);
+  const eprSvgRef = useRef<SVGSVGElement>(null);
   const thermalSvgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
@@ -328,6 +364,7 @@ export function App() {
   const luminescenceFilePickerRef = useRef<HTMLInputElement>(null);
   const tmadtaFilePickerRef = useRef<HTMLInputElement>(null);
   const rheologyFilePickerRef = useRef<HTMLInputElement>(null);
+  const eprFilePickerRef = useRef<HTMLInputElement>(null);
 
   const workspace = useTensileWorkspace();
   const { specimens, activeSpecimen } = workspace;
@@ -404,6 +441,23 @@ export function App() {
   const [rheologyActiveTab, setRheologyActiveTab] =
     useState<RheologyBottomTabId>('details');
 
+  const viscometryWorkspace = useViscometryWorkspace();
+  const [viscometryPlotOptions, setViscometryPlotOptions] =
+    useState<ViscometryPlotDisplayOptions>(() => ({
+      ...DEFAULT_VISCOMETRY_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_VISCOMETRY_PLOT_OPTIONS.axisLimits },
+    }));
+  const [viscometryActiveTab, setViscometryActiveTab] =
+    useState<ViscometryBottomTabId>('details');
+
+  const eprWorkspace = useEprWorkspace();
+  const [eprPlotOptions, setEprPlotOptions] =
+    useState<EprPlotDisplayOptions>(() => ({
+      ...DEFAULT_EPR_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_EPR_PLOT_OPTIONS.axisLimits },
+    }));
+  const [eprActiveTab, setEprActiveTab] = useState<EprBottomTabId>('details');
+
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
   const isFtir = selectedTechniqueId === 'ftir';
@@ -412,6 +466,8 @@ export function App() {
   const isLuminescence = selectedTechniqueId === 'luminescence';
   const isTmaDta = selectedTechniqueId === 'tmadta';
   const isRheology = selectedTechniqueId === 'rheology';
+  const isViscometry = selectedTechniqueId === 'viscometry';
+  const isEpr = selectedTechniqueId === 'epr';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
     : isXrd
@@ -426,9 +482,13 @@ export function App() {
               ? tmadtaWorkspace.specimens.length
               : isRheology
                 ? rheologyWorkspace.specimens.length
-                : isThermal
-                  ? thermalWorkspace.specimens.length
-                  : specimens.length;
+                : isViscometry
+                  ? viscometryWorkspace.samples.length
+                  : isEpr
+                    ? eprWorkspace.specimens.length
+                    : isThermal
+                      ? thermalWorkspace.specimens.length
+                      : specimens.length;
 
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>(() => ({
     ...DEFAULT_TENSILE_DISPLAY_OPTIONS,
@@ -532,6 +592,28 @@ export function App() {
         axisLimits: { ...DEFAULT_RHEOLOGY_PLOT_OPTIONS.axisLimits },
       });
       setRheologyActiveTab('details');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isViscometry) {
+      viscometryWorkspace.clearAllSamples();
+      setViscometryPlotOptions({
+        ...DEFAULT_VISCOMETRY_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_VISCOMETRY_PLOT_OPTIONS.axisLimits },
+      });
+      setViscometryActiveTab('details');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isEpr) {
+      eprWorkspace.clearAllSpecimens();
+      setEprPlotOptions({
+        ...DEFAULT_EPR_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_EPR_PLOT_OPTIONS.axisLimits },
+      });
+      setEprActiveTab('details');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -1027,6 +1109,63 @@ export function App() {
     [rheologyWorkspace.specimens, rheologyWorkspace.activeSpecimen?.id],
   );
 
+  const handleViscometryFilesAdded = async (files: File[]) => {
+    const wasEmpty = viscometryWorkspace.samples.length === 0;
+    const added = await viscometryWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setViscometryPlotOptions((prev) => ({
+        ...prev,
+        title:
+          added.length > 1
+            ? 'Viscosimetria — Comparativo de Ensaios'
+            : first.name,
+        axisLimits: { ...DEFAULT_VISCOMETRY_PLOT_OPTIONS.axisLimits },
+      }));
+      setViscometryActiveTab('details');
+    }
+  };
+
+  const handleSelectViscometrySample = (preset: ViscometrySamplePreset) => {
+    const created = viscometryWorkspace.loadSamplePreset(preset);
+    setViscometryPlotOptions((prev) => ({
+      ...prev,
+      subMode: 'eta_vs_T',
+      title:
+        created.length > 1
+          ? 'Viscosimetria — Lote Multi-Ensaio'
+          : (created[0]?.name ?? preset.name),
+      axisLimits: { ...DEFAULT_VISCOMETRY_PLOT_OPTIONS.axisLimits },
+    }));
+    setViscometryActiveTab('details');
+  };
+
+  const viscometryPlotSeries: ViscometryPlotSeriesEntry[] = useMemo(
+    () =>
+      viscometryWorkspace.samples
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === viscometryWorkspace.activeSample?.id,
+        })),
+    [viscometryWorkspace.samples, viscometryWorkspace.activeSample?.id],
+  );
+
+  const viscometryComparisonEntries: ViscometryComparisonEntry[] = useMemo(
+    () =>
+      viscometryWorkspace.samples
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          sampleName: s.name,
+          result: s.result!,
+        })),
+    [viscometryWorkspace.samples],
+  );
+
   const combinedRheologyWarnings = useMemo<AnalysisWarning[]>(() => {
     const sp = rheologyWorkspace.activeSpecimen;
     if (!sp) return [];
@@ -1041,6 +1180,74 @@ export function App() {
     }
     return list;
   }, [rheologyWorkspace.activeSpecimen]);
+
+  const handleEprFilesAdded = async (files: File[]) => {
+    const wasEmpty = eprWorkspace.specimens.length === 0;
+    const added = await eprWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setEprPlotOptions((prev) => ({
+        ...prev,
+        title: added.length > 1 ? 'CW-EPR — Comparativo' : first.name,
+        axisLimits: { ...DEFAULT_EPR_PLOT_OPTIONS.axisLimits },
+      }));
+    }
+  };
+
+  const handleSelectEprSample = (preset: EprSamplePreset) => {
+    const created = eprWorkspace.loadSamplePreset(preset);
+    setEprPlotOptions((prev) => ({
+      ...prev,
+      title: created.name,
+      viewMode: 'derivative',
+      xAxisMode: 'field_mT',
+      axisLimits: { ...DEFAULT_EPR_PLOT_OPTIONS.axisLimits },
+    }));
+    setEprActiveTab('details');
+  };
+
+  const eprPlotSeries: EprPlotSeriesEntry[] = useMemo(
+    () =>
+      eprWorkspace.specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === eprWorkspace.activeSpecimen?.id,
+        })),
+    [eprWorkspace.specimens, eprWorkspace.activeSpecimen?.id],
+  );
+
+  const eprComparisonItems: EprComparisonItem[] = useMemo(
+    () =>
+      eprWorkspace.specimens
+        .filter((s) => s.visible && s.includeInStats && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+        })),
+    [eprWorkspace.specimens],
+  );
+
+  const combinedEprWarnings = useMemo<AnalysisWarning[]>(() => {
+    const sp = eprWorkspace.activeSpecimen;
+    if (!sp) return [];
+    const list: AnalysisWarning[] = [...sp.parsedTable.warnings];
+    if (sp.result) list.push(...sp.result.warnings);
+    if (sp.computeError) {
+      list.push({
+        level: 'error',
+        code: 'COMPUTATION_ERROR',
+        message: sp.computeError,
+      });
+    }
+    return list;
+  }, [eprWorkspace.activeSpecimen]);
 
   const tensileResult = activeSpecimen?.result ?? null;
 
@@ -1306,7 +1513,279 @@ export function App() {
 
       {/* Conteúdo principal */}
       <main key={selectedTechniqueId} className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
-        {isRheology ? (
+        {isEpr ? (
+          !eprWorkspace.activeSpecimen ? (
+            <WelcomeLanding
+              techniqueId="epr"
+              onFilesSelected={(files) => {
+                void handleEprFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectEprSample={handleSelectEprSample}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={eprWorkspace.specimens}
+                  activeSpecimenId={eprWorkspace.activeSpecimen.id}
+                  onSelect={(id) => eprWorkspace.setActiveSpecimenId(id)}
+                  onAddFiles={(files) => {
+                    void handleEprFilesAdded(files);
+                  }}
+                  onCycleColor={eprWorkspace.cycleSpecimenColor}
+                  onRename={eprWorkspace.renameSpecimen}
+                  onToggleVisible={eprWorkspace.toggleSpecimenVisibility}
+                  onToggleIncludeInStats={eprWorkspace.toggleSpecimenIncludeInStats}
+                  onRemove={eprWorkspace.removeSpecimen}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <SidebarSection
+                  title="Arquivo & Mapeamento"
+                  badge={`${eprWorkspace.activeSpecimen.parsedTable.rowCount}×${eprWorkspace.activeSpecimen.parsedTable.columns.length}`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-[#1A2234]/70">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {eprWorkspace.activeSpecimen.parsedTable.fileName}
+                        </div>
+                        <div className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {eprWorkspace.activeSpecimen.parsedTable.encoding} ·{' '}
+                          {(eprWorkspace.activeSpecimen.rawPreview.fileSizeBytes / 1024)
+                            .toFixed(1)
+                            .replace('.', ',')}{' '}
+                          KB
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => eprFilePickerRef.current?.click()}
+                          title="Substituir o arquivo desta amostra"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestNewSession}
+                          title="Voltar à tela inicial e exemplos"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          ref={eprFilePickerRef}
+                          type="file"
+                          accept={SCIENTIFIC_FILE_ACCEPT}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file && eprWorkspace.activeSpecimen) {
+                              const targetId = eprWorkspace.activeSpecimen.id;
+                              void readScientificFile(file).then((result) => {
+                                eprWorkspace.replaceSpecimenFile(
+                                  targetId,
+                                  result.fileName,
+                                  result.text,
+                                  {
+                                    detectedEncoding: result.detectedEncoding,
+                                    fileSizeBytes: result.fileSizeBytes,
+                                    warnings: result.warnings,
+                                  },
+                                );
+                              });
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <RawPreviewDrawer
+                      preview={eprWorkspace.activeSpecimen.rawPreview}
+                      overrides={eprWorkspace.activeSpecimen.parseOptions}
+                      onChangeOverrides={(next) =>
+                        eprWorkspace.updateSpecimenParseOptions(
+                          eprWorkspace.activeSpecimen!.id,
+                          next,
+                        )
+                      }
+                    />
+
+                    {eprWorkspace.activeSpecimen.parsedTable.columns.length > 0 && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo X (Campo B)
+                          </span>
+                          <AppSelect
+                            value={eprWorkspace.activeSpecimen.xColIndex}
+                            onChange={(e) =>
+                              eprWorkspace.updateSpecimenColumns(
+                                eprWorkspace.activeSpecimen!.id,
+                                Number(e.target.value),
+                                eprWorkspace.activeSpecimen!.yColIndex,
+                              )
+                            }
+                            className="w-full text-xs"
+                          >
+                            {eprWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </AppSelect>
+                        </label>
+
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Eixo Y (Sinal EPR)
+                          </span>
+                          <AppSelect
+                            value={eprWorkspace.activeSpecimen.yColIndex}
+                            onChange={(e) =>
+                              eprWorkspace.updateSpecimenColumns(
+                                eprWorkspace.activeSpecimen!.id,
+                                eprWorkspace.activeSpecimen!.xColIndex,
+                                Number(e.target.value),
+                              )
+                            }
+                            className="w-full text-xs"
+                          >
+                            {eprWorkspace.activeSpecimen.parsedTable.columns.map(
+                              (col) => (
+                                <option key={col.index} value={col.index}>
+                                  {col.name}
+                                  {col.unit ? ` (${col.unit})` : ''}
+                                </option>
+                              ),
+                            )}
+                          </AppSelect>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </SidebarSection>
+
+                <EprParamsPanel
+                  params={eprWorkspace.activeSpecimen.params}
+                  onChange={(nextParams) =>
+                    eprWorkspace.updateSpecimenParams(
+                      eprWorkspace.activeSpecimen!.id,
+                      nextParams,
+                    )
+                  }
+                  onApplyToAll={
+                    eprWorkspace.specimens.length >= 2
+                      ? () =>
+                          eprWorkspace.applyParamsToAll(
+                            eprWorkspace.activeSpecimen!.id,
+                          )
+                      : undefined
+                  }
+                />
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                {eprWorkspace.activeSpecimen.result && (
+                  <EprResultsCards
+                    sampleName={eprWorkspace.activeSpecimen.name}
+                    result={eprWorkspace.activeSpecimen.result}
+                  />
+                )}
+
+                <EprPlotSvg
+                  ref={eprSvgRef}
+                  series={eprPlotSeries}
+                  options={eprPlotOptions}
+                  onChangeOptions={setEprPlotOptions}
+                  activeSampleName={eprWorkspace.activeSpecimen.name}
+                />
+
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de CW-EPR"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        { id: 'details', label: 'Resultados & Diagnóstico' },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = eprActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setEprActiveTab(tab.id)}
+                          className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {eprActiveTab === 'details' && (
+                      <div className="space-y-4">
+                        {eprWorkspace.activeSpecimen.result && (
+                          <EprDataTable
+                            sampleName={eprWorkspace.activeSpecimen.name}
+                            result={eprWorkspace.activeSpecimen.result}
+                            comparisonItems={eprComparisonItems}
+                          />
+                        )}
+                        <WarningsPanel warnings={combinedEprWarnings} />
+                      </div>
+                    )}
+
+                    {eprActiveTab === 'export' &&
+                      (eprWorkspace.activeSpecimen.result ? (
+                        <EprExportPanel
+                          svgRef={eprSvgRef}
+                          sampleName={eprWorkspace.activeSpecimen.name}
+                          result={eprWorkspace.activeSpecimen.result}
+                          comparisonItems={eprComparisonItems}
+                          title={eprPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setEprPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os erros de entrada/parâmetros da amostra ativa para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {eprActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={eprMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isRheology ? (
           !rheologyWorkspace.activeSpecimen ? (
             <WelcomeLanding
               techniqueId="rheology"
@@ -1645,6 +2124,167 @@ export function App() {
 
                     {rheologyActiveTab === 'methodology' && (
                       <MethodologyPanel methodology={rheologyMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isViscometry ? (
+          !viscometryWorkspace.activeSample ? (
+            <WelcomeLanding
+              techniqueId="viscometry"
+              onFilesSelected={(files) => {
+                void handleViscometryFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectViscometrySample={handleSelectViscometrySample}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={viscometryWorkspace.samples.map((s) => ({
+                    id: s.id,
+                    name: s.name,
+                    fileName: s.fileName,
+                    color: s.color,
+                    visible: s.visible,
+                    includeInStats: true,
+                  }))}
+                  activeSpecimenId={viscometryWorkspace.activeSample.id}
+                  onSelect={(id) => viscometryWorkspace.setActiveSampleId(id)}
+                  onAddFiles={(files) => {
+                    void handleViscometryFilesAdded(files);
+                  }}
+                  onCycleColor={viscometryWorkspace.cycleSampleColor}
+                  onRename={viscometryWorkspace.renameSample}
+                  onToggleVisible={viscometryWorkspace.toggleSampleVisibility}
+                  onToggleIncludeInStats={() => {}}
+                  onRemove={viscometryWorkspace.removeSample}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <ViscometryParamsPanel
+                  params={viscometryWorkspace.activeSample.params}
+                  onChangeParams={(nextParams) =>
+                    viscometryWorkspace.updateSampleParams(
+                      viscometryWorkspace.activeSample!.id,
+                      nextParams,
+                    )
+                  }
+                  hasPinnedColumn={
+                    viscometryWorkspace.activeSample.hasPinnedColumn
+                  }
+                  pinnedCount={viscometryWorkspace.activeSample.pinnedCount}
+                  totalRows={viscometryWorkspace.activeSample.totalRows}
+                  parsedTable={viscometryWorkspace.activeSample.parsedTable}
+                  xColIndex={viscometryWorkspace.activeSample.xColIndex}
+                  yColIndex={viscometryWorkspace.activeSample.yColIndex}
+                  onChangeColumns={(nx, ny) =>
+                    viscometryWorkspace.updateSampleColumns(
+                      viscometryWorkspace.activeSample!.id,
+                      nx,
+                      ny,
+                    )
+                  }
+                />
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                {viscometryWorkspace.activeSample.result ? (
+                  <ViscometryResultsCards
+                    sampleName={viscometryWorkspace.activeSample.name}
+                    result={viscometryWorkspace.activeSample.result}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200">
+                    {viscometryWorkspace.activeSample.computeError ??
+                      'Não foi possível processar esta amostra.'}
+                  </div>
+                )}
+
+                {viscometryPlotSeries.length > 0 && (
+                  <ViscometryPlotSvg
+                    ref={viscometrySvgRef}
+                    series={viscometryPlotSeries}
+                    options={viscometryPlotOptions}
+                    onChangeOptions={setViscometryPlotOptions}
+                    activeSampleName={viscometryWorkspace.activeSample.name}
+                  />
+                )}
+
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Viscosimetria"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        { id: 'details', label: 'Viscosimetria & Diagnóstico' },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = viscometryActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setViscometryActiveTab(tab.id)}
+                          className={`relative cursor-pointer px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {viscometryActiveTab === 'details' &&
+                      (viscometryWorkspace.activeSample.result ? (
+                        <ViscometryDataTable
+                          sampleName={viscometryWorkspace.activeSample.name}
+                          result={viscometryWorkspace.activeSample.result}
+                          comparisonEntries={viscometryComparisonEntries}
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          {viscometryWorkspace.activeSample.computeError ??
+                            'Corrija os dados de entrada para visualizar o diagnóstico.'}
+                        </p>
+                      ))}
+
+                    {viscometryActiveTab === 'export' &&
+                      (viscometryWorkspace.activeSample.result ? (
+                        <ViscometryExportPanel
+                          svgRef={viscometrySvgRef}
+                          sampleName={viscometryWorkspace.activeSample.name}
+                          result={viscometryWorkspace.activeSample.result}
+                          comparisonEntries={viscometryComparisonEntries}
+                          title={viscometryPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setViscometryPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os dados de entrada para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {viscometryActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={viscometryMethodology} />
                     )}
                   </div>
                 </section>

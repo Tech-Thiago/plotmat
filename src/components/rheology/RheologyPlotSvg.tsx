@@ -187,10 +187,10 @@ function truncateLabel(name: string, maxChars = 24): string {
 }
 
 /**
- * Gráfico SVG interativo padrão publicação para o módulo de Reologia.
+ * Gráfico SVG interativo para os modos Fluxo e Oscilatório de Reologia.
  */
-export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
-  function RheologyPlotSvg(
+const FlowOscRheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
+  function FlowOscRheologyPlotSvg(
     { series, options, onChangeOptions, activeSampleName },
     ref,
   ) {
@@ -1526,5 +1526,15 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
         </div>
       </section>
     );
+  },
+);
+
+/**
+ * Gráfico SVG interativo padrão publicação para o módulo de Reologia
+ * (Fluxo e Oscilatório).
+ */
+export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
+  function RheologyPlotSvg(props, ref) {
+    return <FlowOscRheologyPlotSvg ref={ref} {...props} />;
   },
 );

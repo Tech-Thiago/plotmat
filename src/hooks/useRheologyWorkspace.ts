@@ -56,7 +56,7 @@ const FREQ_RE = /(?:freq|omega|ω|rad\/s|\bhz\b)/i;
 const STRAIN_RE = /(?:strain|deform|amp|gamma|γ|%)/i;
 const GP_RE = /(?:storage|armazen|g'|g_?p\b|g_?prime)/i;
 const GPP_RE = /(?:loss|perda|g''|g_?pp\b|g_?double)/i;
-const VISC_RE = /(?:visc|eta|η|pa·s|mpa·s|\bcp\b)/i;
+const VISC_RE = /(?:visc|eta|η|pa·s|mpa·s|\bcp\b|\bcst\b)/i;
 const STRESS_RE = /(?:stress|tens[aã]o|tau|τ)/i;
 
 function cloneParams(params: ResolvedRheologyParams): ResolvedRheologyParams {
@@ -102,8 +102,9 @@ function clampColumnIndices(
   return { xColIndex: safeX, yColIndex: safeY, y2ColIndex: safeY2 };
 }
 
-function guessColumnsAndUnits(
+export function guessRheologyColumnsAndUnits(
   parsedTable: ParsedTable,
+  _rawPreview?: RawFilePreview,
   modeHint?: RheologyMode,
 ): {
   xColIndex: number;
@@ -223,6 +224,7 @@ function evaluateSpecimen(
   const xCol = parsedTable.columns[clamped.xColIndex];
   const yCol = parsedTable.columns[clamped.yColIndex];
   const y2Col = parsedTable.columns[clamped.y2ColIndex];
+
   if (!xCol || !yCol) {
     return {
       result: null,
@@ -312,7 +314,7 @@ function buildSessionFromRaw(options: {
     warnings: mergeWarnings(extraWarnings, baseTable.warnings),
   };
 
-  const guessed = guessColumnsAndUnits(parsedTable, paramsOverride?.mode);
+  const guessed = guessRheologyColumnsAndUnits(parsedTable, rawPreview, paramsOverride?.mode);
   const clamped = clampColumnIndices(
     xColOverride ?? guessed.xColIndex,
     yColOverride ?? guessed.yColIndex,

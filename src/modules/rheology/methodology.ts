@@ -122,6 +122,15 @@ export const RHEOLOGY_METHODOLOGY: MethodologyDoc = {
       appliedInPlotMat:
         'Orienta a verificação da LVR em varreduras de amplitude e a interpretação do fator de perda tan δ.',
     },
+    {
+      code: 'ASTM D1200',
+      organization: 'ASTM International',
+      title: 'Standard Test Method for Viscosity by Ford Viscosity Cup',
+      scope:
+        'Determinação da viscosidade cinemática de tintas, vernizes, lacas e fluidos Newtonianos ou quase Newtonianos por viscosímetro de orifício Copo Ford (nº 1 a nº 5).',
+      appliedInPlotMat:
+        'Aplica as equações oficiais ν(t) para cada orifício, converte ν para η via densidade ρ e valida automaticamente se os tempos de escoamento estão dentro da janela normativa.',
+    },
   ],
   bibliographicReferences: [
     {
@@ -150,6 +159,7 @@ export const RHEOLOGY_METHODOLOGY: MethodologyDoc = {
     { code: 'ASTM D2196', title: 'Propriedades reológicas de materiais não Newtonianos' },
     { code: 'ISO 6721-10', title: 'Viscosidade complexa e módulos dinâmicos em reômetro oscilatório' },
     { code: 'ASTM D7175', title: 'Propriedades reológicas via Dynamic Shear Rheometer (DSR)' },
+    { code: 'ASTM D1200', title: 'Determinação de viscosidade por Copo Ford (orifícios nº 1 a nº 5)' },
   ],
 };
 

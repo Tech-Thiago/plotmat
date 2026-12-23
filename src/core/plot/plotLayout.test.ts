@@ -254,6 +254,40 @@ describe('richSvgText', () => {
     ]);
   });
 
+  it('preserves snake_case filenames/identifiers literally without turning underscores into subscripts', () => {
+    const snakeSamples = [
+      'rpe_tortura_zno_gauss_drift',
+      'a_b_c',
+      'sample_01_xband',
+      'amostra_zno_9450mhz',
+    ];
+
+    for (const sample of snakeSamples) {
+      const tokens = parseScientificText(sample);
+      expect(tokens).toEqual([{ text: sample, script: 'normal' }]);
+      expect(tokens.some((t) => t.script !== 'normal')).toBe(false);
+    }
+
+    // Scientific symbols continue to produce subscripts/superscripts as expected
+    expect(parseScientificText('g_iso = 2,0036')).toEqual([
+      { text: 'g', script: 'normal' },
+      { text: 'iso', script: 'sub' },
+      { text: ' = 2,0036', script: 'normal' },
+    ]);
+    expect(parseScientificText('ΔB_pp = 0,18 mT')).toEqual([
+      { text: 'ΔB', script: 'normal' },
+      { text: 'pp', script: 'sub' },
+      { text: ' = 0,18 mT', script: 'normal' },
+    ]);
+    expect(parseScientificText('ω_c = 10^{-1} rad/s')).toEqual([
+      { text: 'ω', script: 'normal' },
+      { text: 'c', script: 'sub' },
+      { text: ' = 10', script: 'normal' },
+      { text: '-1', script: 'sup' },
+      { text: ' rad/s', script: 'normal' },
+    ]);
+  });
+
   it('formats logarithmic ticks cleanly with PT-BR decimal comma and Unicode superscripts', () => {
     expect(formatLogTickSci(0.01)).toBe('10⁻²');
     expect(formatLogTickSci(0.1)).toBe('0,1');
