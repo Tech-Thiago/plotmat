@@ -77,11 +77,11 @@ export function KineticsResultsCards({
       >
         <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">
               Energia de Ativação (Ea ± σ)
             </span>
             <span
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getR2BadgeClass(result.r2)}`}
+              className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getR2BadgeClass(result.r2)}`}
             >
               R² = {fmt(result.r2, 4)}
             </span>
@@ -152,11 +152,11 @@ export function KineticsResultsCards({
       >
         <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">
               Ea OFW Médio ± s
             </span>
             <span
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getCvBadgeClass(result.cvOfwPct)}`}
+              className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getCvBadgeClass(result.cvOfwPct)}`}
             >
               CV {fmt(result.cvOfwPct, 1)}%
             </span>
@@ -174,11 +174,11 @@ export function KineticsResultsCards({
 
         <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">
               Ea KAS Médio ± s
             </span>
             <span
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getCvBadgeClass(result.cvKasPct)}`}
+              className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getCvBadgeClass(result.cvKasPct)}`}
             >
               CV {fmt(result.cvKasPct, 1)}%
             </span>
@@ -196,11 +196,11 @@ export function KineticsResultsCards({
 
         <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">
               Estabilidade do Mecanismo
             </span>
             <span
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+              className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                 isStable
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300'
                   : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-300'
@@ -254,11 +254,11 @@ export function KineticsResultsCards({
     >
       <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <span className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">
             Expoente de Avrami (n ± σ)
           </span>
           <span
-            className={`inline-flex items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getR2BadgeClass(result.r2)}`}
+            className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getR2BadgeClass(result.r2)}`}
           >
             R² = {fmt(result.r2, 4)}
           </span>

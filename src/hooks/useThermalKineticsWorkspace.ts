@@ -212,6 +212,59 @@ function stripExtension(name: string): string {
   return name.replace(/\.[^.]+$/, '');
 }
 
+function getColumnHeaderText(
+  col: ParsedTable['columns'][number] | undefined,
+): string {
+  if (!col) return '';
+  return `${col.name ?? ''} ${col.unit ? `(${col.unit})` : ''}`.trim();
+}
+
+function inferTempUnitFromHeader(header: string): 'C' | 'K' {
+  const h = header.toLowerCase();
+  const isCelsius = /°c|celsius|\(\s*c\s*\)/.test(h);
+  const isKelvin = /\(\s*k\s*\)|\bkelvin\b/.test(h);
+  return isKelvin && !isCelsius ? 'K' : 'C';
+}
+
+function inferBetaUnitFromHeader(header: string): 'K_min' | 'K_s' {
+  const h = header.toLowerCase();
+  const hasMin = /\bmin\b|\/min/.test(h);
+  const hasPerSec = /k\/s|c\/s|\/s\b/.test(h);
+  return hasPerSec && !hasMin ? 'K_s' : 'K_min';
+}
+
+function inferIsoValueTypeFromHeader(
+  header: string,
+): 'mass_pct' | 'mass_mg' | 'alpha' | null {
+  const h = header.toLowerCase();
+  if (/\bmg\b/.test(h)) return 'mass_mg';
+  if (/%|\bpct\b/.test(h)) return 'mass_pct';
+  if (/alpha|α|convers/.test(h)) return 'alpha';
+  return null;
+}
+
+function inferAvramiTimeUnitFromHeader(header: string): 'min' | 's' | null {
+  const h = header.toLowerCase();
+  const hasMin = /\bmin\b|\(\s*min\s*\)/.test(h);
+  const hasSec = /\(\s*s\s*\)|\bseg/.test(h);
+  if (hasSec && !hasMin) return 's';
+  if (hasMin) return 'min';
+  return null;
+}
+
+function inferAvramiFractionInputFromHeader(
+  header: string,
+): 'fraction_0_1' | 'percent_0_100' | 'heat_flow_integrate' {
+  const h = header.toLowerCase();
+  if (/fluxo|heat|\bdsc\b|\bmw\b|w\/g/.test(h)) {
+    return 'heat_flow_integrate';
+  }
+  if (/%|\bpct\b/.test(h)) {
+    return 'percent_0_100';
+  }
+  return 'fraction_0_1';
+}
+
 async function parseFileWithSanitization(file: File): Promise<{
   table: ParsedTable;
   warnings: AnalysisWarning[];
@@ -331,6 +384,11 @@ export function useThermalKineticsWorkspace(): ThermalKineticsWorkspace {
       );
     }
 
+    const col0Header = getColumnHeaderText(table.columns[0]);
+    const col1Header = getColumnHeaderText(table.columns[1]);
+    const inferredBetaUnit = inferBetaUnitFromHeader(col0Header);
+    const inferredTempUnit = inferTempUnitFromHeader(col1Header);
+
     const col0 = table.columns[0].values;
     const col1 = table.columns[1].values;
     const n = Math.min(col0.length, col1.length);
@@ -343,6 +401,11 @@ export function useThermalKineticsWorkspace(): ThermalKineticsWorkspace {
       }
     }
     setKissingerPoints(pts);
+    setKissingerParams((prev) => ({
+      ...prev,
+      tempUnit: inferredTempUnit,
+      betaUnit: inferredBetaUnit,
+    }));
     setKissingerName(stripExtension(file.name));
     setMode('kissinger');
   }, []);
@@ -397,6 +460,19 @@ export function useThermalKineticsWorkspace(): ThermalKineticsWorkspace {
 
     setParseWarnings(allWarnings);
     if (newCurves.length > 0) {
+      const firstTable = newCurves[0].parsedTable;
+      if (firstTable && firstTable.columns.length >= 2) {
+        const xHeader = getColumnHeaderText(firstTable.columns[0]);
+        const yHeader = getColumnHeaderText(firstTable.columns[1]);
+        const inferredTempUnit = inferTempUnitFromHeader(xHeader);
+        const inferredValueType = inferIsoValueTypeFromHeader(yHeader);
+        setIsoParams((prev) => ({
+          ...prev,
+          tempUnit: inferredTempUnit === 'K' ? 'K' : prev.tempUnit,
+          ...(inferredValueType ? { valueType: inferredValueType } : {}),
+        }));
+      }
+
       setIsoCurves((prev) => {
         const recolored = newCurves.map((c, idx) => ({
           ...c,
@@ -467,12 +543,23 @@ export function useThermalKineticsWorkspace(): ThermalKineticsWorkspace {
       );
     }
 
+    const xHeader = getColumnHeaderText(table.columns[0]);
+    const yHeader = getColumnHeaderText(table.columns[1]);
+    const inferredTimeUnit = inferAvramiTimeUnitFromHeader(xHeader);
+    const inferredFractionInput = inferAvramiFractionInputFromHeader(yHeader);
+
     setAvramiParsedTable(table);
     setAvramiFileName(file.name);
     setAvramiXColIndex(0);
     setAvramiYColIndex(1);
     setAvramiPresetTime([]);
     setAvramiPresetFraction([]);
+    setAvramiParams((prev) => ({
+      ...prev,
+      inductionTimeT0: 0,
+      ...(inferredTimeUnit ? { timeUnit: inferredTimeUnit } : {}),
+      fractionInput: inferredFractionInput,
+    }));
     setAvramiName(stripExtension(file.name));
     setMode('avrami');
   }, []);

@@ -101,11 +101,11 @@ export function TribologyResultsCards({
         {/* KPI 1: Atrito estacionário */}
         <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">
               Atrito Estacionário (μ̄_est ± s)
             </span>
             <span
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getCvBadgeClass(fw.cofSteadyCvPct)}`}
+              className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${getCvBadgeClass(fw.cofSteadyCvPct)}`}
             >
               CV {fmt(fw.cofSteadyCvPct, 1)}%
             </span>
@@ -168,11 +168,11 @@ export function TribologyResultsCards({
         {/* KPI 4: Taxa de desgaste específico de Archard k */}
         <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">
               Taxa de Archard (k)
             </span>
             <span
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${sev.className}`}
+              className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${sev.className}`}
             >
               {sev.label}
             </span>
@@ -218,11 +218,11 @@ export function TribologyResultsCards({
       >
         <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">
               Expoente de Taylor (n ± σₙ)
             </span>
             <span
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${r2Badge}`}
+              className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 tabular-nums text-[11px] font-semibold ${r2Badge}`}
             >
               R² = {fmt(t.r2, 4)}
             </span>
@@ -296,11 +296,11 @@ export function TribologyResultsCards({
     >
       <div className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <span className="min-w-0 text-xs font-medium text-slate-500 dark:text-slate-400">
             Tempo de Vida (T_vida)
           </span>
           <span
-            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+            className={`inline-flex shrink-0 whitespace-nowrap items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
               fl.criterionReached
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300'
                 : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-300'
