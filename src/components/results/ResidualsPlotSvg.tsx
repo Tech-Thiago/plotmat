@@ -86,7 +86,7 @@ export function ResidualsPlotSvg({
           Resíduos do Ajuste Elástico
         </h3>
         <span className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
-          σ_obs − σ_pred (MPa)
+          σ<sub>obs</sub> − σ<sub>pred</sub> (MPa)
         </span>
       </div>
 
@@ -105,7 +105,14 @@ export function ResidualsPlotSvg({
           fontVariantNumeric: 'tabular-nums',
         }}
       >
-        <rect x={0} y={0} width={WIDTH} height={HEIGHT} fill={palette.bg} />
+        <rect
+          data-export-bg="true"
+          x={0}
+          y={0}
+          width={WIDTH}
+          height={HEIGHT}
+          fill={palette.bg}
+        />
 
         {/* Linha horizontal tracejada em zero */}
         <line

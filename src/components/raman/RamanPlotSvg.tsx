@@ -19,6 +19,16 @@ import {
   exportSvgFile,
   sanitizeFileNameBase,
 } from '../../core/export/index.ts';
+import {
+  createOccupancyGrid,
+  estimateLabelWidth,
+  LabelPill,
+  placeFloatingBox,
+  placeSmartLabels,
+  SciText,
+  type GridPoint,
+  type SmartLabelInput,
+} from '../../core/plot/index.ts';
 import type { RamanResult } from '../../modules/raman/index.ts';
 import type { AxisLimits, LineWidthOption } from '../plot/types.ts';
 import { AppSelect, Switch } from '../ui/index.ts';
@@ -477,58 +487,210 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
       plotData?.curves[0] ??
       null;
 
-    // Marcadores de picos anticolisão para a amostra ativa
-    const peakMarkers = useMemo(() => {
-      if (!options.showPeakMarkers || !activeCurveItem) return [];
-      const { entry, offset } = activeCurveItem;
-      const peaksByIntensity = [...entry.result.peaks].sort(
-        (a, b) => b.intensity - a.intensity,
-      );
-
-      const placed: Array<{
-        px: number;
-        pyApex: number;
-        labelY: number;
-        text: string;
-        isRatioPeak: boolean;
-      }> = [];
-
-      const ratioP1Idx = entry.result.peakRatio?.peak1?.index ?? -1;
-      const ratioP2Idx = entry.result.peakRatio?.peak2?.index ?? -1;
-
-      for (const peak of peaksByIntensity) {
-        const px = xScale(peak.shiftCm1);
-        const pyApex = yScale(peak.intensity + offset);
-        if (px < 0 || px > innerWidth || pyApex < 0 || pyApex > innerHeight) {
-          continue;
-        }
-
-        let labelY = Math.max(12, pyApex - 14);
-        const labelW = 46;
-        let collides = false;
-        for (let attempt = 0; attempt < 4; attempt += 1) {
-          collides = placed.some(
-            (p) =>
-              Math.abs(p.px - px) < labelW && Math.abs(p.labelY - labelY) < 14,
-          );
-          if (!collides) break;
-          labelY = Math.max(12, labelY - 14);
-        }
-        if (collides) continue;
-
-        const isRatioPeak = peak.index === ratioP1Idx || peak.index === ratioP2Idx;
-        placed.push({
-          px,
-          pyApex,
-          labelY,
-          text: `${Math.round(peak.shiftCm1)}`,
-          isRatioPeak,
-        });
-        if (placed.length >= 14) break;
+    // Motor compartilhado de ocupação 2D: todas as curvas, legenda e rótulos de picos sem colisões
+    const plotLayout = useMemo(() => {
+      if (!plotData) {
+        return {
+          legendItems: [] as Array<{
+            key: string;
+            color: string;
+            label: string;
+            dashed?: boolean;
+          }>,
+          legendBox: null,
+          peakPoints: [] as Array<{
+            id: string;
+            px: number;
+            pyApex: number;
+            isRatioPeak: boolean;
+          }>,
+          smartLabels: [],
+          ratioIds: new Set<string>(),
+        };
       }
 
-      return placed;
-    }, [options.showPeakMarkers, activeCurveItem, xScale, yScale, innerWidth, innerHeight]);
+      const grid = createOccupancyGrid(innerWidth, innerHeight, 4);
+
+      const markCurve = (
+        xs: readonly number[],
+        ys: readonly number[],
+        offset: number,
+        weight = 100,
+        radius = 4,
+      ) => {
+        const pts: GridPoint[] = [];
+        for (let i = 0; i < xs.length; i += 1) {
+          pts.push({ x: xScale(xs[i]), y: yScale(ys[i] + offset) });
+        }
+        grid.markPolyline(pts, weight, radius);
+      };
+
+      // 1. Rasteriza TODAS as curvas visíveis (lote completo) + bruta/base/deconvolução
+      for (const curve of plotData.curves) {
+        markCurve(curve.xs, curve.processedYs, curve.offset, 100, 4);
+      }
+      if (options.showRawCurve && activeCurveItem) {
+        markCurve(activeCurveItem.xs, activeCurveItem.rawYs, activeCurveItem.offset, 80, 3);
+      }
+      if (options.showBaseline && activeCurveItem) {
+        markCurve(activeCurveItem.xs, activeCurveItem.baseYs, activeCurveItem.offset, 75, 2);
+      }
+      if (showDeconv && activeDeconv && activeCurveItem) {
+        markCurve(
+          activeDeconv.shiftCm1,
+          activeDeconv.fittedEnvelope,
+          activeCurveItem.offset,
+          95,
+          3,
+        );
+      }
+
+      // 2. Monta legenda e posiciona via placeFloatingBox antes dos rótulos
+      const showLegend =
+        !isStacked &&
+        (plotData.curves.length > 1 ||
+          options.showRawCurve ||
+          options.showBaseline);
+
+      const legendItems: Array<{
+        key: string;
+        color: string;
+        label: string;
+        dashed?: boolean;
+      }> = [];
+      if (showLegend) {
+        for (const c of plotData.curves) {
+          legendItems.push({
+            key: c.entry.id,
+            color: c.entry.color,
+            label: truncateText(c.entry.name, 22),
+          });
+        }
+        if (options.showRawCurve) {
+          legendItems.push({
+            key: 'raw',
+            color: '#94A3B8',
+            label: 'Curva bruta',
+          });
+        }
+        if (options.showBaseline) {
+          legendItems.push({
+            key: 'base',
+            color: '#F59E0B',
+            label: 'Linha de base',
+            dashed: true,
+          });
+        }
+      }
+
+      const legendW =
+        legendItems.length > 0
+          ? Math.min(
+              innerWidth - 20,
+              Math.max(
+                148,
+                ...legendItems.map(
+                  (it) => estimateLabelWidth(it.label, 9.5) + 34,
+                ),
+              ),
+            )
+          : 0;
+      const legendH = legendItems.length > 0 ? 14 + legendItems.length * 15 : 0;
+
+      const legendBox =
+        legendItems.length > 0
+          ? placeFloatingBox(
+              grid,
+              { width: legendW, height: legendH },
+              { width: innerWidth, height: innerHeight },
+              {
+                preferredOrder: [
+                  'top-right',
+                  'top-left',
+                  'bottom-right',
+                  'bottom-left',
+                  'top-center',
+                  'bottom-center',
+                ],
+                margin: 10,
+              },
+            )
+          : null;
+
+      // 3. Posiciona todos os rótulos de picos em uma única chamada a placeSmartLabels
+      const peakPoints: Array<{
+        id: string;
+        px: number;
+        pyApex: number;
+        isRatioPeak: boolean;
+      }> = [];
+      const labelInputs: SmartLabelInput[] = [];
+      const ratioIds = new Set<string>();
+
+      if (options.showPeakMarkers && activeCurveItem) {
+        const { entry, offset } = activeCurveItem;
+        const peaksByIntensity = [...entry.result.peaks].sort(
+          (a, b) => b.intensity - a.intensity,
+        );
+        const maxInt = peaksByIntensity[0]?.intensity || 1;
+        const ratioP1Idx = entry.result.peakRatio?.peak1?.index ?? -1;
+        const ratioP2Idx = entry.result.peakRatio?.peak2?.index ?? -1;
+
+        for (const peak of peaksByIntensity) {
+          if (peakPoints.length >= 14) break;
+          const px = xScale(peak.shiftCm1);
+          const pyApex = yScale(peak.intensity + offset);
+          if (
+            !Number.isFinite(px) ||
+            !Number.isFinite(pyApex) ||
+            px < 4 ||
+            px > innerWidth - 4 ||
+            pyApex < 4 ||
+            pyApex > innerHeight - 4
+          ) {
+            continue;
+          }
+          const id = `pk-${peak.index}`;
+          const isRatioPeak = peak.index === ratioP1Idx || peak.index === ratioP2Idx;
+          if (isRatioPeak) ratioIds.add(id);
+          peakPoints.push({ id, px, pyApex, isRatioPeak });
+          grid.markPoint(px, pyApex, 4.5, 130);
+          labelInputs.push({
+            id,
+            text: `${Math.round(peak.shiftCm1)}`,
+            anchorX: px,
+            anchorY: pyApex,
+            priority: (isRatioPeak ? 100 : 20) + (peak.intensity / maxInt) * 60,
+            fontSize: 10,
+            preferredSide: 'top',
+            minOffsetPx: 14,
+            maxOffsetPx: 54,
+          });
+        }
+      }
+
+      const smartLabels = placeSmartLabels(
+        grid,
+        labelInputs,
+        { width: innerWidth, height: innerHeight },
+        { margin: 6 },
+      );
+
+      return { legendItems, legendBox, peakPoints, smartLabels, ratioIds };
+    }, [
+      activeCurveItem,
+      activeDeconv,
+      innerHeight,
+      innerWidth,
+      isStacked,
+      options.showBaseline,
+      options.showPeakMarkers,
+      options.showRawCurve,
+      plotData,
+      showDeconv,
+      xScale,
+      yScale,
+    ]);
 
     // Conversão de evento de mouse para coordenada local dentro do inner plot
     const getSvgLocalX = (e: MouseEvent<SVGRectElement>): number | null => {
@@ -869,6 +1031,7 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
                   </defs>
 
                   <rect
+                    data-export-bg="true"
                     x={0}
                     y={0}
                     width={SVG_WIDTH}
@@ -877,16 +1040,15 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
                   />
 
                   {options.title.trim().length > 0 && (
-                    <text
+                    <SciText
+                      text={options.title.trim()}
                       x={SVG_WIDTH / 2}
                       y={20}
                       textAnchor="middle"
                       fontSize={13}
                       fontWeight={600}
                       fill="#0F172A"
-                    >
-                      {options.title.trim()}
-                    </text>
+                    />
                   )}
 
                   <g transform={`translate(${margin.left}, ${margin.top})`}>
@@ -1041,37 +1203,17 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
                         </g>
                       )}
 
-                      {/* Marcadores dos picos detectados */}
-                      {peakMarkers.map((m, idx) => (
-                        <g key={`pk-${idx}`}>
-                          <line
-                            x1={m.px}
-                            x2={m.px}
-                            y1={m.pyApex - 3}
-                            y2={m.labelY + 3}
-                            stroke={m.isRatioPeak ? '#0D9488' : '#64748B'}
-                            strokeWidth={0.9}
-                            strokeDasharray="2,2"
-                          />
-                          <circle
-                            cx={m.px}
-                            cy={m.pyApex}
-                            r={m.isRatioPeak ? 3.5 : 2.8}
-                            fill={m.isRatioPeak ? '#0D9488' : '#2563EB'}
-                            stroke="#FFFFFF"
-                            strokeWidth={1}
-                          />
-                          <text
-                            x={m.px}
-                            y={m.labelY}
-                            textAnchor="middle"
-                            fontSize={10}
-                            fontWeight={m.isRatioPeak ? 700 : 600}
-                            fill={m.isRatioPeak ? '#0F766E' : '#1E293B'}
-                          >
-                            {m.text}
-                          </text>
-                        </g>
+                      {/* Marcadores de ponto dos picos detectados (dentro do clip) */}
+                      {plotLayout.peakPoints.map((m) => (
+                        <circle
+                          key={`pkpt-${m.id}`}
+                          cx={m.px}
+                          cy={m.pyApex}
+                          r={m.isRatioPeak ? 3.5 : 2.8}
+                          fill={m.isRatioPeak ? '#0D9488' : '#2563EB'}
+                          stroke="#FFFFFF"
+                          strokeWidth={1}
+                        />
                       ))}
 
                       {/* Seleção de zoom por arraste */}
@@ -1336,84 +1478,88 @@ export const RamanPlotSvg = forwardRef<SVGSVGElement, RamanPlotSvgProps>(
                         );
                       })}
 
-                    {/* Legenda simples no modo sobreposto com múltiplas séries ou camadas extras */}
-                    {!isStacked &&
-                      (plotData.curves.length > 1 ||
-                        options.showRawCurve ||
-                        options.showBaseline) && (
-                        <g transform={`translate(${innerWidth - 180}, 10)`}>
-                          <rect
-                            x={0}
-                            y={0}
-                            width={172}
-                            height={
-                              14 +
-                              (plotData.curves.length +
-                                (options.showRawCurve ? 1 : 0) +
-                                (options.showBaseline ? 1 : 0)) *
-                                15
-                            }
-                            rx={4}
-                            fill="#FFFFFF"
-                            fillOpacity={0.9}
-                            stroke="#E2E8F0"
-                            strokeWidth={1}
-                          />
-                          {(() => {
-                            let row = 0;
-                            const items: Array<{
-                              key: string;
-                              color: string;
-                              label: string;
-                              dashed?: boolean;
-                            }> = plotData.curves.map((c) => ({
-                              key: c.entry.id,
-                              color: c.entry.color,
-                              label: truncateText(c.entry.name, 20),
-                            }));
-                            if (options.showRawCurve) {
-                              items.push({
-                                key: 'raw',
-                                color: '#94A3B8',
-                                label: 'Curva bruta',
-                              });
-                            }
-                            if (options.showBaseline) {
-                              items.push({
-                                key: 'base',
-                                color: '#F59E0B',
-                                label: 'Linha de base',
-                                dashed: true,
-                              });
-                            }
-                            return items.map((item) => {
-                              const yPos = 15 + row * 15;
-                              row += 1;
-                              return (
-                                <g key={item.key} transform={`translate(8, ${yPos})`}>
-                                  <line
-                                    x1={0}
-                                    x2={16}
-                                    y1={-3}
-                                    y2={-3}
-                                    stroke={item.color}
-                                    strokeWidth={2}
-                                    strokeDasharray={item.dashed ? '4,3' : undefined}
-                                  />
-                                  <text
-                                    x={22}
-                                    y={0}
-                                    fontSize={9.5}
-                                    fill="#334155"
-                                  >
-                                    {item.label}
-                                  </text>
-                                </g>
-                              );
-                            });
-                          })()}
-                        </g>
-                      )}
+                    {/* Camada de rótulos de picos fora do clipPath das curvas */}
+                    {plotLayout.smartLabels.length > 0 && (
+                      <g>
+                        {plotLayout.smartLabels.map((lbl) => {
+                          const isRatio = plotLayout.ratioIds.has(lbl.id);
+                          const color = isRatio ? '#0F766E' : '#1E293B';
+                          return (
+                            <g key={`pklbl-${lbl.id}`}>
+                              {lbl.leaderLine && (
+                                <line
+                                  x1={lbl.leaderLine.x1}
+                                  y1={lbl.leaderLine.y1}
+                                  x2={lbl.leaderLine.x2}
+                                  y2={lbl.leaderLine.y2}
+                                  stroke={isRatio ? '#0D9488' : '#64748B'}
+                                  strokeWidth={0.9}
+                                  strokeDasharray="2,2"
+                                />
+                              )}
+                              <LabelPill
+                                x={lbl.x}
+                                y={lbl.y}
+                                width={lbl.width}
+                                height={lbl.height}
+                                fillOpacity={0.9}
+                              />
+                              <SciText
+                                text={lbl.text}
+                                x={lbl.textX}
+                                y={lbl.textY}
+                                textAnchor="middle"
+                                fontSize={10}
+                                fontWeight={isRatio ? 700 : 600}
+                                fill={color}
+                              />
+                            </g>
+                          );
+                        })}
+                      </g>
+                    )}
+
+                    {/* Legenda adaptativa fora do clipPath */}
+                    {plotLayout.legendBox && plotLayout.legendItems.length > 0 && (
+                      <g
+                        transform={`translate(${plotLayout.legendBox.x}, ${plotLayout.legendBox.y})`}
+                      >
+                        <rect
+                          x={0}
+                          y={0}
+                          width={plotLayout.legendBox.width}
+                          height={plotLayout.legendBox.height}
+                          rx={4}
+                          fill="#FFFFFF"
+                          fillOpacity={0.92}
+                          stroke="#CBD5E1"
+                          strokeWidth={1}
+                        />
+                        {plotLayout.legendItems.map((item, idx) => {
+                          const yPos = 15 + idx * 15;
+                          return (
+                            <g key={item.key} transform={`translate(8, ${yPos})`}>
+                              <line
+                                x1={0}
+                                x2={16}
+                                y1={-3}
+                                y2={-3}
+                                stroke={item.color}
+                                strokeWidth={2}
+                                strokeDasharray={item.dashed ? '4,3' : undefined}
+                              />
+                              <SciText
+                                text={item.label}
+                                x={22}
+                                y={0}
+                                fontSize={9.5}
+                                fill="#334155"
+                              />
+                            </g>
+                          );
+                        })}
+                      </g>
+                    )}
 
                     {/* Camada transparente de interação (hover + zoom) */}
                     <rect

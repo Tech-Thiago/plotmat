@@ -1,5 +1,14 @@
 import { scaleLinear } from 'd3-scale';
 import { Info } from 'lucide-react';
+import { useId, useMemo } from 'react';
+import {
+  createOccupancyGrid,
+  LabelPill,
+  placeFloatingBox,
+  placeSmartLabels,
+  SciText,
+  type SmartLabelInput,
+} from '../../core/plot/index.ts';
 import type { XrdWilliamsonHallResult } from '../../modules/xrd/index.ts';
 import { formatDisplayNumber } from '../upload/localeNumber.ts';
 
@@ -31,7 +40,106 @@ export function XrdWilliamsonHallSvg({
   williamsonHall,
   isDark = false,
 }: XrdWilliamsonHallSvgProps) {
-  if (!williamsonHall.applicable) {
+  const clipId = useId();
+
+  const layout = useMemo(() => {
+    if (!williamsonHall.applicable) return null;
+    const { points, fitLine } = williamsonHall;
+    const xs = points.map((p) => p.fourSinTheta);
+    const ys = points.map((p) => p.betaCosTheta);
+    const lineYs = fitLine.map((p) => p.y);
+
+    let xMin = Math.min(...xs);
+    let xMax = Math.max(...xs);
+    if (xMax <= xMin) {
+      xMin -= 0.2;
+      xMax += 0.2;
+    }
+    const xPad = (xMax - xMin) * 0.1;
+
+    let yMin = Math.min(...ys, ...lineYs);
+    let yMax = Math.max(...ys, ...lineYs);
+    if (yMax <= yMin) {
+      yMin -= 0.001;
+      yMax += 0.001;
+    }
+    const yPad = (yMax - yMin) * 0.16;
+
+    const xScale = scaleLinear()
+      .domain([Math.max(0, xMin - xPad), xMax + xPad])
+      .range([MARGIN.left, MARGIN.left + INNER_W]);
+    const yScale = scaleLinear()
+      .domain([Math.max(0, yMin - yPad), yMax + yPad])
+      .range([MARGIN.top + INNER_H, MARGIN.top]);
+
+    const grid = createOccupancyGrid(INNER_W, INNER_H, 4);
+    if (fitLine.length >= 2) {
+      grid.markPolyline(
+        [
+          {
+            x: xScale(fitLine[0].x) - MARGIN.left,
+            y: yScale(fitLine[0].y) - MARGIN.top,
+          },
+          {
+            x: xScale(fitLine[fitLine.length - 1].x) - MARGIN.left,
+            y: yScale(fitLine[fitLine.length - 1].y) - MARGIN.top,
+          },
+        ],
+        100,
+        4,
+      );
+    }
+    for (const pt of points) {
+      grid.markPoint(
+        xScale(pt.fourSinTheta) - MARGIN.left,
+        yScale(pt.betaCosTheta) - MARGIN.top,
+        6,
+        140,
+      );
+    }
+
+    const summaryBox = placeFloatingBox(
+      grid,
+      { width: 185, height: 52 },
+      { width: INNER_W, height: INNER_H },
+      {
+        preferredOrder: ['top-left', 'bottom-right', 'top-right', 'bottom-left'],
+        margin: 8,
+      },
+    );
+
+    const labelInputs: SmartLabelInput[] = points.map((pt, idx) => ({
+      id: `wh-${idx}`,
+      text: `${formatDisplayNumber(pt.twoThetaDeg, 1)}°`,
+      anchorX: xScale(pt.fourSinTheta) - MARGIN.left,
+      anchorY: yScale(pt.betaCosTheta) - MARGIN.top,
+      priority: 50 - idx,
+      fontSize: 9,
+      preferredSide: 'top',
+      minOffsetPx: 12,
+      maxOffsetPx: 38,
+    }));
+
+    const smartLabels = placeSmartLabels(
+      grid,
+      labelInputs,
+      { width: INNER_W, height: INNER_H },
+      { margin: 4, leaderThresholdPx: 14 },
+    );
+
+    return {
+      xScale,
+      yScale,
+      xTicks: xScale.ticks(6),
+      yTicks: yScale.ticks(5),
+      xSpan: xScale.domain()[1] - xScale.domain()[0],
+      ySpan: yScale.domain()[1] - yScale.domain()[0],
+      summaryBox,
+      smartLabels,
+    };
+  }, [williamsonHall]);
+
+  if (!williamsonHall.applicable || !layout) {
     return (
       <div className="flex items-start gap-3 rounded-lg border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-[#1A2234]/50">
         <Info
@@ -52,37 +160,8 @@ export function XrdWilliamsonHallSvg({
   }
 
   const { points, fitLine } = williamsonHall;
-  const xs = points.map((p) => p.fourSinTheta);
-  const ys = points.map((p) => p.betaCosTheta);
-  const lineYs = fitLine.map((p) => p.y);
-
-  let xMin = Math.min(...xs);
-  let xMax = Math.max(...xs);
-  if (xMax <= xMin) {
-    xMin -= 0.2;
-    xMax += 0.2;
-  }
-  const xPad = (xMax - xMin) * 0.1;
-
-  let yMin = Math.min(...ys, ...lineYs);
-  let yMax = Math.max(...ys, ...lineYs);
-  if (yMax <= yMin) {
-    yMin -= 0.001;
-    yMax += 0.001;
-  }
-  const yPad = (yMax - yMin) * 0.16;
-
-  const xScale = scaleLinear()
-    .domain([Math.max(0, xMin - xPad), xMax + xPad])
-    .range([MARGIN.left, MARGIN.left + INNER_W]);
-  const yScale = scaleLinear()
-    .domain([Math.max(0, yMin - yPad), yMax + yPad])
-    .range([MARGIN.top + INNER_H, MARGIN.top]);
-
-  const xTicks = xScale.ticks(6);
-  const yTicks = yScale.ticks(5);
-  const xSpan = xScale.domain()[1] - xScale.domain()[0];
-  const ySpan = yScale.domain()[1] - yScale.domain()[0];
+  const { xScale, yScale, xTicks, yTicks, xSpan, ySpan, summaryBox, smartLabels } =
+    layout;
 
   const palette = isDark
     ? {
@@ -137,7 +216,20 @@ export function XrdWilliamsonHallSvg({
             fontVariantNumeric: 'tabular-nums',
           }}
         >
-          <rect x={0} y={0} width={WIDTH} height={HEIGHT} fill={palette.bg} />
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={MARGIN.left} y={MARGIN.top} width={INNER_W} height={INNER_H} />
+            </clipPath>
+          </defs>
+
+          <rect
+            data-export-bg="true"
+            x={0}
+            y={0}
+            width={WIDTH}
+            height={HEIGHT}
+            fill={palette.bg}
+          />
 
           {/* Grade discreta */}
           {xTicks.map((t) => (
@@ -163,72 +255,95 @@ export function XrdWilliamsonHallSvg({
             />
           ))}
 
-          {/* Reta ajustada */}
-          {fitLine.length >= 2 && (
-            <line
-              x1={xScale(fitLine[0].x)}
-              y1={yScale(fitLine[0].y)}
-              x2={xScale(fitLine[fitLine.length - 1].x)}
-              y2={yScale(fitLine[fitLine.length - 1].y)}
-              stroke={palette.fitLine}
-              strokeWidth={2}
-            />
-          )}
+          {/* Reta ajustada e pontos dentro do clipPath */}
+          <g clipPath={`url(#${clipId})`}>
+            {fitLine.length >= 2 && (
+              <line
+                x1={xScale(fitLine[0].x)}
+                y1={yScale(fitLine[0].y)}
+                x2={xScale(fitLine[fitLine.length - 1].x)}
+                y2={yScale(fitLine[fitLine.length - 1].y)}
+                stroke={palette.fitLine}
+                strokeWidth={2}
+              />
+            )}
 
-          {/* Pontos experimentais */}
-          {points.map((pt, idx) => {
-            const px = xScale(pt.fourSinTheta);
-            const py = yScale(pt.betaCosTheta);
-            return (
-              <g key={`whpt-${idx}`}>
-                <circle
-                  cx={px}
-                  cy={py}
-                  r={4}
-                  fill={palette.dotFill}
-                  stroke={palette.dotStroke}
-                  strokeWidth={1}
+            {points.map((pt, idx) => (
+              <circle
+                key={`whpt-${idx}`}
+                cx={xScale(pt.fourSinTheta)}
+                cy={yScale(pt.betaCosTheta)}
+                r={4}
+                fill={palette.dotFill}
+                stroke={palette.dotStroke}
+                strokeWidth={1}
+              />
+            ))}
+          </g>
+
+          {/* Rótulos 2θ anticolisão fora do clipPath */}
+          <g transform={`translate(${MARGIN.left}, ${MARGIN.top})`}>
+            {smartLabels.map((lbl) => (
+              <g key={lbl.id}>
+                {lbl.leaderLine && (
+                  <line
+                    x1={lbl.leaderLine.x1}
+                    y1={lbl.leaderLine.y1}
+                    x2={lbl.leaderLine.x2}
+                    y2={lbl.leaderLine.y2}
+                    stroke={palette.tickText}
+                    strokeWidth={0.8}
+                    strokeDasharray="2 2"
+                    strokeOpacity={0.7}
+                  />
+                )}
+                <LabelPill
+                  x={lbl.x}
+                  y={lbl.y}
+                  width={lbl.width}
+                  height={lbl.height}
+                  fill={palette.bg}
+                  fillOpacity={0.88}
                 />
                 <text
-                  x={px}
-                  y={py - 7}
+                  x={lbl.textX}
+                  y={lbl.textY}
                   textAnchor="middle"
                   fill={palette.tickText}
                   fontSize={9}
                   style={{ fontFamily: FONT_FAMILY }}
                 >
-                  {formatDisplayNumber(pt.twoThetaDeg, 1)}°
+                  {lbl.text}
                 </text>
               </g>
-            );
-          })}
+            ))}
+          </g>
 
-          {/* Caixa resumo dentro do gráfico */}
-          <g>
+          {/* Caixa resumo posicionada adaptativamente fora do clipPath */}
+          <g transform={`translate(${MARGIN.left + summaryBox.x}, ${MARGIN.top + summaryBox.y})`}>
             <rect
-              x={MARGIN.left + 10}
-              y={MARGIN.top + 8}
-              width={185}
-              height={50}
+              x={0}
+              y={0}
+              width={summaryBox.width}
+              height={summaryBox.height}
               rx={4}
               fill={palette.boxBg}
               fillOpacity={0.93}
               stroke={palette.boxBorder}
               strokeWidth={0.8}
             />
-            <text
-              x={MARGIN.left + 18}
-              y={MARGIN.top + 23}
+            <SciText
+              text={`D_{WH} = ${formatDisplayNumber(williamsonHall.crystalliteSizeNm ?? 0, 2)} nm`}
+              x={8}
+              y={15}
               fill={palette.axisText}
               fontSize={10}
               fontWeight={600}
               style={{ fontFamily: FONT_FAMILY }}
-            >
-              D_WH = {formatDisplayNumber(williamsonHall.crystalliteSizeNm ?? 0, 2)} nm
-            </text>
+            />
             <text
-              x={MARGIN.left + 18}
-              y={MARGIN.top + 37}
+              x={8}
+              y={29}
               fill={palette.tickText}
               fontSize={9.5}
               style={{ fontFamily: FONT_FAMILY }}
@@ -236,8 +351,8 @@ export function XrdWilliamsonHallSvg({
               ε = {formatDisplayNumber(williamsonHall.microstrainPct ?? 0, 4)} %
             </text>
             <text
-              x={MARGIN.left + 18}
-              y={MARGIN.top + 50}
+              x={8}
+              y={43}
               fill={palette.tickText}
               fontSize={9.5}
               style={{ fontFamily: FONT_FAMILY }}

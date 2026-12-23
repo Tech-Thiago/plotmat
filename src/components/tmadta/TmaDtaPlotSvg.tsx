@@ -15,6 +15,16 @@ import {
   sanitizeFileNameBase,
 } from '../../core/export/index.ts';
 import {
+  createOccupancyGrid,
+  estimateLabelWidth,
+  LabelPill,
+  placeFloatingBox,
+  placeSmartLabels,
+  SciText,
+  type GridPoint,
+  type SmartLabelInput,
+} from '../../core/plot/index.ts';
+import {
   formatDtaUnit,
   type TmaDtaResult,
 } from '../../modules/tmadta/index.ts';
@@ -59,7 +69,7 @@ export interface TmaDtaPlotSvgProps {
 
 const SVG_WIDTH = 760;
 const SVG_HEIGHT = 430;
-const SUBPLOT_HEIGHT = 125;
+const SUBPLOT_HEIGHT = 148;
 const FONT_FAMILY = "'Inter', Arial, Helvetica, sans-serif";
 
 function buildPath(
@@ -90,83 +100,29 @@ function fmtTick(v: number, span: number): string {
   return Math.round(v).toString();
 }
 
-interface PlacedDtaLabel {
-  id: number;
-  x: number;
-  y: number;
-  text: string;
-  shifted: boolean;
-}
-
-function layoutDtaEventLabels(
-  items: ReadonlyArray<{
-    id: number;
-    anchorX: number;
-    anchorY: number;
-    preferAbove: boolean;
-    text: string;
-  }>,
-  bounds: { left: number; right: number; top: number; bottom: number },
-): Map<number, PlacedDtaLabel> {
-  const sorted = [...items].sort((a, b) => a.anchorX - b.anchorX);
-  const placed: Array<PlacedDtaLabel & { halfW: number }> = [];
-  const labelH = 13;
-
-  const overlaps = (cx: number, cy: number, halfW: number) =>
-    placed.some(
-      (p) =>
-        Math.abs(cx - p.x) < halfW + p.halfW + 4 &&
-        Math.abs(cy - p.y) < labelH,
-    );
-
-  for (const item of sorted) {
-    const halfW = Math.max(24, (item.text.length * 5.8) / 2);
-    const minX = bounds.left + halfW + 4;
-    const maxX = bounds.right - halfW - 4;
-    const baseX = Math.max(minX, Math.min(maxX, item.anchorX));
-    const baseY = item.preferAbove
-      ? Math.max(bounds.top + 14, item.anchorY - 9)
-      : Math.min(bounds.bottom - 8, item.anchorY + 15);
-
-    let bestX = baseX;
-    let bestY = baseY;
-
-    if (overlaps(bestX, bestY, halfW)) {
-      const stepDir = item.preferAbove ? -1 : 1;
-      const candidates: Array<[number, number]> = [
-        [baseX, baseY + stepDir * 14],
-        [baseX, baseY + stepDir * 28],
-        [Math.min(maxX, baseX + halfW * 1.1), baseY],
-        [Math.max(minX, baseX - halfW * 1.1), baseY],
-        [baseX, baseY - stepDir * 20],
-        [baseX, baseY + stepDir * 42],
-      ];
-      for (const [cx, cy] of candidates) {
-        if (cy < bounds.top + 14 || cy > bounds.bottom - 6) continue;
-        if (!overlaps(cx, cy, halfW)) {
-          bestX = cx;
-          bestY = cy;
-          break;
-        }
-      }
-    }
-
-    const shifted = Math.hypot(bestX - item.anchorX, bestY - baseY) > 10;
-    placed.push({
-      id: item.id,
-      x: bestX,
-      y: bestY,
-      text: item.text,
-      shifted,
-      halfW,
-    });
-  }
-
-  return new Map(placed.map((p) => [p.id, p]));
-}
-
 function truncateLegendLabel(name: string, maxChars = 24): string {
   return name.length > maxChars ? `${name.slice(0, maxChars - 1)}…` : name;
+}
+
+function interpolateY(
+  xs: readonly number[],
+  ys: readonly number[],
+  targetX: number,
+): number {
+  const n = xs.length;
+  if (n === 0) return 0;
+  if (targetX <= xs[0]) return ys[0];
+  if (targetX >= xs[n - 1]) return ys[n - 1];
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] <= targetX) lo = mid;
+    else hi = mid;
+  }
+  const dx = xs[hi] - xs[lo];
+  if (dx <= 1e-12) return ys[lo];
+  return ys[lo] + ((targetX - xs[lo]) / dx) * (ys[hi] - ys[lo]);
 }
 
 /**
@@ -298,9 +254,9 @@ export const TmaDtaPlotSvg = forwardRef<SVGSVGElement, TmaDtaPlotSvgProps>(
     const xTicks = useMemo(() => xScale.ticks(7), [xScale]);
     const yTicks = useMemo(() => yScale.ticks(6), [yScale]);
 
-    // Subgráfico (CTE diferencial em TMA ou derivada em DTA)
-    const subTop = SVG_HEIGHT - 6;
-    const subBottom = totalHeight - 30;
+    // Subgráfico (CTE diferencial em TMA ou derivada em DTA) com respiro >= 24 px abaixo do título X
+    const subTop = SVG_HEIGHT + 12;
+    const subBottom = totalHeight - 24;
     const subplotData = useMemo(() => {
       if (!showSubplot || !activeResult) return null;
       if (mode === 'tma' && activeResult.tma) {
@@ -388,6 +344,330 @@ export const TmaDtaPlotSvg = forwardRef<SVGSVGElement, TmaDtaPlotSvgProps>(
     // Converte ppm para a unidade Y exibida no gráfico TMA
     const ppmToDisplayY = (ppm: number, L0: number) =>
       options.tmaYMode === 'strain_pct' ? ppm / 1e4 : (ppm / 1e6) * L0 * 1000;
+
+    // Motor compartilhado de ocupação 2D: curvas, tangentes, selo Exo, legenda e todos os rótulos
+    const plotLayout = useMemo(() => {
+      const grid = createOccupancyGrid(plotWidth, plotHeight, 4);
+
+      const toLocal = (xs: readonly number[], ys: readonly number[]): GridPoint[] => {
+        const pts: GridPoint[] = [];
+        for (let i = 0; i < xs.length; i += 1) {
+          const px = xScale(xs[i]) - plotLeft;
+          const py = yScale(ys[i]) - plotTop;
+          pts.push({ x: px, y: py });
+        }
+        return pts;
+      };
+
+      const visibleModeSeries =
+        mode === 'tma'
+          ? series.filter((s) => s.result.mode === 'tma' && s.result.tma)
+          : series.filter((s) => s.result.mode === 'dta' && s.result.dta);
+
+      // 1. Rasteriza curvas e linhas de construção na grade
+      if (mode === 'tma') {
+        for (const s of visibleModeSeries) {
+          const tma = s.result.tma!;
+          const ys =
+            options.tmaYMode === 'strain_pct' ? tma.strainPct : tma.deltaLUm;
+          grid.markPolyline(toLocal(tma.temperatureC, ys), 100, 4);
+        }
+
+        if (options.showTgTangents && activeResult?.tma?.glassTransition) {
+          const tma = activeResult.tma;
+          const tg = tma.glassTransition!;
+          const L0 = tma.initialLengthMm;
+          const toDisplay = (ppm: number) =>
+            options.tmaYMode === 'strain_pct' ? ppm / 1e4 : (ppm / 1e6) * L0 * 1000;
+
+          const tPreStart = tg.preFit.rangeC[0];
+          const tPreEnd = Math.min(
+            xDomain[1],
+            tg.tgC + (xDomain[1] - xDomain[0]) * 0.12,
+          );
+          const yPre1 = toDisplay(
+            tg.preFit.interceptPpm + tg.preFit.alphaPpmPerC * tPreStart,
+          );
+          const yPre2 = toDisplay(
+            tg.preFit.interceptPpm + tg.preFit.alphaPpmPerC * tPreEnd,
+          );
+
+          const tPostStart = Math.max(
+            xDomain[0],
+            tg.tgC - (xDomain[1] - xDomain[0]) * 0.12,
+          );
+          const tPostEnd = tg.postFit.rangeC[1];
+          const yPost1 = toDisplay(
+            tg.postFit.interceptPpm + tg.postFit.alphaPpmPerC * tPostStart,
+          );
+          const yPost2 = toDisplay(
+            tg.postFit.interceptPpm + tg.postFit.alphaPpmPerC * tPostEnd,
+          );
+
+          const tgX = xScale(tg.tgC) - plotLeft;
+          const tgY = yScale(toDisplay(tg.strainAtTgPpm)) - plotTop;
+
+          grid.markPolyline(
+            [
+              { x: xScale(tPreStart) - plotLeft, y: yScale(yPre1) - plotTop },
+              { x: xScale(tPreEnd) - plotLeft, y: yScale(yPre2) - plotTop },
+            ],
+            90,
+            3,
+          );
+          grid.markPolyline(
+            [
+              { x: xScale(tPostStart) - plotLeft, y: yScale(yPost1) - plotTop },
+              { x: xScale(tPostEnd) - plotLeft, y: yScale(yPost2) - plotTop },
+            ],
+            90,
+            3,
+          );
+          grid.markPolyline(
+            [
+              { x: tgX, y: tgY },
+              { x: tgX, y: plotHeight },
+            ],
+            65,
+            2,
+          );
+          grid.markPoint(tgX, tgY, 6, 150);
+        }
+      } else {
+        for (const s of visibleModeSeries) {
+          const dta = s.result.dta!;
+          grid.markPolyline(toLocal(dta.temperatureC, dta.signal), 100, 4);
+        }
+
+        if (options.showDtaMarkers && activeResult?.dta) {
+          for (const ev of activeResult.dta.events) {
+            grid.markPolyline(
+              [
+                {
+                  x: xScale(ev.baselineLine.t1) - plotLeft,
+                  y: yScale(ev.baselineLine.y1) - plotTop,
+                },
+                {
+                  x: xScale(ev.baselineLine.t2) - plotLeft,
+                  y: yScale(ev.baselineLine.y2) - plotTop,
+                },
+              ],
+              70,
+              2,
+            );
+            grid.markPolyline(
+              [
+                {
+                  x: xScale(ev.tOnsetC) - plotLeft,
+                  y: yScale(ev.onsetTangent.y1) - plotTop,
+                },
+                {
+                  x: xScale(ev.onsetTangent.t2) - plotLeft,
+                  y: yScale(ev.onsetTangent.y2) - plotTop,
+                },
+              ],
+              95,
+              3,
+            );
+            grid.markPoint(
+              xScale(ev.tOnsetC) - plotLeft,
+              yScale(ev.onsetTangent.y1) - plotTop,
+              5,
+              130,
+            );
+            grid.markPoint(
+              xScale(ev.tPeakC) - plotLeft,
+              yScale(ev.peakSignal) - plotTop,
+              6,
+              140,
+            );
+          }
+
+          if (activeResult.dta.tgStep) {
+            const tgMidX = xScale(activeResult.dta.tgStep.tgMidC) - plotLeft;
+            if (Number.isFinite(tgMidX) && tgMidX >= 0 && tgMidX <= plotWidth) {
+              grid.markPolyline(
+                [
+                  { x: tgMidX, y: 0 },
+                  { x: tgMidX, y: plotHeight },
+                ],
+                65,
+                2,
+              );
+            }
+          }
+        }
+      }
+
+      // 2. Posiciona selo Exo ↑/↓ (em DTA) e legenda multi-curva via placeFloatingBox
+      const exoBadgeBox =
+        mode === 'dta' && activeResult?.dta
+          ? placeFloatingBox(
+              grid,
+              { width: 68, height: 22 },
+              { width: plotWidth, height: plotHeight },
+              {
+                preferredOrder: ['top-right', 'top-left', 'bottom-right', 'bottom-left'],
+                margin: 8,
+              },
+            )
+          : null;
+
+      const legendItems =
+        visibleModeSeries.length >= 2
+          ? visibleModeSeries.map((s) => ({
+              ...s,
+              shortName: truncateLegendLabel(s.name, 22),
+            }))
+          : [];
+
+      const legendBox =
+        legendItems.length >= 2
+          ? placeFloatingBox(
+              grid,
+              {
+                width: Math.min(
+                  220,
+                  Math.max(
+                    118,
+                    ...legendItems.map(
+                      (item) => estimateLabelWidth(item.shortName, 10) + 34,
+                    ),
+                  ),
+                ),
+                height: 12 + legendItems.length * 16,
+              },
+              { width: plotWidth, height: plotHeight },
+              {
+                preferredOrder: [
+                  'top-left',
+                  'top-right',
+                  'bottom-left',
+                  'bottom-right',
+                  'top-center',
+                  'bottom-center',
+                ],
+                margin: 10,
+              },
+            )
+          : null;
+
+      // 3. Posiciona TODOS os rótulos em uma única chamada a placeSmartLabels
+      const labelInputs: SmartLabelInput[] = [];
+      const labelColors = new Map<string, string>();
+
+      if (mode === 'tma' && options.showTgTangents && activeResult?.tma?.glassTransition) {
+        const tma = activeResult.tma;
+        const tg = tma.glassTransition!;
+        const L0 = tma.initialLengthMm;
+        const toDisplay = (ppm: number) =>
+          options.tmaYMode === 'strain_pct' ? ppm / 1e4 : (ppm / 1e6) * L0 * 1000;
+        const tgX = xScale(tg.tgC) - plotLeft;
+        const tgY = yScale(toDisplay(tg.strainAtTgPpm)) - plotTop;
+        if (
+          Number.isFinite(tgX) &&
+          Number.isFinite(tgY) &&
+          tgX >= 0 &&
+          tgX <= plotWidth &&
+          tgY >= 0 &&
+          tgY <= plotHeight
+        ) {
+          labelInputs.push({
+            id: 'tma-tg',
+            text: `T_g = ${tg.tgC.toFixed(1).replace('.', ',')} °C`,
+            anchorX: tgX,
+            anchorY: tgY,
+            priority: 100,
+            fontSize: 10.5,
+            preferredSide: 'top',
+          });
+          labelColors.set('tma-tg', '#b91c1c');
+        }
+      }
+
+      if (mode === 'dta' && options.showDtaMarkers && activeResult?.dta) {
+        const dta = activeResult.dta;
+        if (dta.tgStep) {
+          const tgMidX = xScale(dta.tgStep.tgMidC) - plotLeft;
+          const tgSignal = interpolateY(dta.temperatureC, dta.signal, dta.tgStep.tgMidC);
+          const tgMidY = yScale(tgSignal) - plotTop;
+          if (Number.isFinite(tgMidX) && tgMidX >= 0 && tgMidX <= plotWidth) {
+            labelInputs.push({
+              id: 'dta-tg',
+              text: `T_g ≈ ${dta.tgStep.tgMidC.toFixed(0)} °C`,
+              anchorX: tgMidX,
+              anchorY: Number.isFinite(tgMidY)
+                ? Math.max(16, Math.min(plotHeight - 16, tgMidY))
+                : 24,
+              priority: 100,
+              fontSize: 10,
+              preferredSide: 'top',
+            });
+            labelColors.set('dta-tg', '#6d28d9');
+          }
+        }
+
+        const maxAmp = dta.events.reduce(
+          (m, ev) => Math.max(m, Math.abs(ev.signedAmplitude)),
+          1e-9,
+        );
+        for (const ev of dta.events) {
+          const px = xScale(ev.tPeakC) - plotLeft;
+          const py = yScale(ev.peakSignal) - plotTop;
+          if (
+            !Number.isFinite(px) ||
+            !Number.isFinite(py) ||
+            px < 0 ||
+            px > plotWidth ||
+            py < 0 ||
+            py > plotHeight
+          ) {
+            continue;
+          }
+          const id = `dta-ev-${ev.index}`;
+          const priority = 20 + (Math.abs(ev.signedAmplitude) / maxAmp) * 60;
+          labelInputs.push({
+            id,
+            text: `${ev.type === 'exothermic' ? 'Exo' : 'Endo'} ${ev.tPeakC.toFixed(0)} °C (on: ${ev.tOnsetC.toFixed(0)})`,
+            anchorX: px,
+            anchorY: py,
+            priority,
+            fontSize: 10,
+            preferredSide: ev.signedAmplitude >= 0 ? 'top' : 'bottom',
+          });
+          labelColors.set(id, ev.type === 'exothermic' ? '#dc2626' : '#2563eb');
+        }
+      }
+
+      const smartLabels = placeSmartLabels(
+        grid,
+        labelInputs,
+        { width: plotWidth, height: plotHeight },
+        { margin: 8 },
+      );
+
+      return {
+        exoBadgeBox,
+        legendItems,
+        legendBox,
+        smartLabels,
+        labelColors,
+      };
+    }, [
+      activeResult,
+      mode,
+      options.showDtaMarkers,
+      options.showTgTangents,
+      options.tmaYMode,
+      plotHeight,
+      plotLeft,
+      plotTop,
+      plotWidth,
+      series,
+      xDomain,
+      xScale,
+      yScale,
+    ]);
 
     return (
       <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
@@ -599,19 +879,25 @@ export const TmaDtaPlotSvg = forwardRef<SVGSVGElement, TmaDtaPlotSvgProps>(
                 </clipPath>
               </defs>
 
-              <rect x={0} y={0} width={SVG_WIDTH} height={totalHeight} fill="#ffffff" />
+              <rect
+                data-export-bg="true"
+                x={0}
+                y={0}
+                width={SVG_WIDTH}
+                height={totalHeight}
+                fill="#ffffff"
+              />
 
               {options.title.trim() && (
-                <text
+                <SciText
+                  text={options.title}
                   x={SVG_WIDTH / 2}
                   y={22}
                   textAnchor="middle"
                   fontSize={14}
                   fontWeight={600}
                   fill="#0f172a"
-                >
-                  {options.title}
-                </text>
+                />
               )}
 
               {options.showGrid && (
@@ -809,16 +1095,6 @@ export const TmaDtaPlotSvg = forwardRef<SVGSVGElement, TmaDtaPlotSvgProps>(
                           stroke="#ffffff"
                           strokeWidth={1.2}
                         />
-                        <text
-                          x={tgX > plotRight - 105 ? tgX - 6 : tgX + 6}
-                          y={Math.max(plotTop + 16, tgY - 10)}
-                          textAnchor={tgX > plotRight - 105 ? 'end' : 'start'}
-                          fontSize={10.5}
-                          fontWeight={600}
-                          fill="#b91c1c"
-                        >
-                          T_g = {tg.tgC.toFixed(1).replace('.', ',')} °C
-                        </text>
                       </g>
                     );
                   })()}
@@ -841,31 +1117,14 @@ export const TmaDtaPlotSvg = forwardRef<SVGSVGElement, TmaDtaPlotSvgProps>(
                       );
                     })}
 
-                {/* Bases locais, tangentes de onset e marcadores DTA com anticolisão */}
+                {/* Bases locais, tangentes de onset e marcadores geométricos DTA (dentro do clip) */}
                 {mode === 'dta' &&
                   options.showDtaMarkers &&
                   activeResult?.dta &&
                   (() => {
-                    const placedLabels = layoutDtaEventLabels(
-                      activeResult.dta.events.map((ev) => ({
-                        id: ev.index,
-                        anchorX: xScale(ev.tPeakC),
-                        anchorY: yScale(ev.peakSignal),
-                        preferAbove: ev.signedAmplitude >= 0,
-                        text: `${ev.type === 'exothermic' ? 'Exo' : 'Endo'} ${ev.tPeakC.toFixed(0)} °C (on: ${ev.tOnsetC.toFixed(0)})`,
-                      })),
-                      {
-                        left: plotLeft,
-                        right: plotRight,
-                        top: plotTop,
-                        bottom: plotBottom,
-                      },
-                    );
                     const tgMidX = activeResult.dta.tgStep
                       ? xScale(activeResult.dta.tgStep.tgMidC)
                       : null;
-                    const tgNearRight =
-                      tgMidX !== null && tgMidX > plotRight - 100;
                     return (
                       <g>
                         {activeResult.dta.events.map((ev) => {
@@ -875,7 +1134,6 @@ export const TmaDtaPlotSvg = forwardRef<SVGSVGElement, TmaDtaPlotSvgProps>(
                           const py = yScale(ev.peakSignal);
                           const ox = xScale(ev.tOnsetC);
                           const oy = yScale(ev.onsetTangent.y1);
-                          const lbl = placedLabels.get(ev.index);
                           return (
                             <g key={`dta-ev-${ev.index}`}>
                               <line
@@ -898,57 +1156,20 @@ export const TmaDtaPlotSvg = forwardRef<SVGSVGElement, TmaDtaPlotSvgProps>(
                               />
                               <circle cx={ox} cy={oy} r={3.2} fill="#059669" />
                               <circle cx={px} cy={py} r={3.8} fill={color} />
-                              {lbl && (
-                                <>
-                                  {lbl.shifted && (
-                                    <line
-                                      x1={px}
-                                      y1={py}
-                                      x2={lbl.x}
-                                      y2={lbl.y + (ev.signedAmplitude >= 0 ? 2 : -8)}
-                                      stroke="#94a3b8"
-                                      strokeWidth={0.8}
-                                      strokeDasharray="2,2"
-                                    />
-                                  )}
-                                  <text
-                                    x={lbl.x}
-                                    y={lbl.y}
-                                    textAnchor="middle"
-                                    fontSize={10}
-                                    fontWeight={600}
-                                    fill={color}
-                                  >
-                                    {lbl.text}
-                                  </text>
-                                </>
-                              )}
                             </g>
                           );
                         })}
 
                         {activeResult.dta.tgStep && tgMidX !== null && (
-                          <g>
-                            <line
-                              x1={tgMidX}
-                              y1={plotTop}
-                              x2={tgMidX}
-                              y2={plotBottom}
-                              stroke="#7c3aed"
-                              strokeWidth={1.2}
-                              strokeDasharray="4,3"
-                            />
-                            <text
-                              x={tgNearRight ? tgMidX - 5 : tgMidX + 5}
-                              y={plotTop + 16}
-                              textAnchor={tgNearRight ? 'end' : 'start'}
-                              fontSize={10}
-                              fontWeight={600}
-                              fill="#6d28d9"
-                            >
-                              T_g ≈ {activeResult.dta.tgStep.tgMidC.toFixed(0)} °C
-                            </text>
-                          </g>
+                          <line
+                            x1={tgMidX}
+                            y1={plotTop}
+                            x2={tgMidX}
+                            y2={plotBottom}
+                            stroke="#7c3aed"
+                            strokeWidth={1.2}
+                            strokeDasharray="4,3"
+                          />
                         )}
                       </g>
                     );
@@ -968,81 +1189,106 @@ export const TmaDtaPlotSvg = forwardRef<SVGSVGElement, TmaDtaPlotSvgProps>(
                 )}
               </g>
 
-              {/* Legenda SVG quando há 2 ou mais amostras sobrepostas */}
-              {(() => {
-                const visibleModeSeries =
-                  mode === 'tma'
-                    ? series.filter((s) => s.result.mode === 'tma' && s.result.tma)
-                    : series.filter((s) => s.result.mode === 'dta' && s.result.dta);
-                if (visibleModeSeries.length < 2) return null;
-                const items = visibleModeSeries.map((s) => ({
-                  ...s,
-                  shortName: truncateLegendLabel(s.name, 22),
-                }));
-                const maxLen = items.reduce(
-                  (m, item) => Math.max(m, item.shortName.length),
-                  8,
-                );
-                const legendW = Math.min(210, Math.max(110, 32 + maxLen * 6.0));
-                const legendH = 12 + items.length * 16;
-                const lx = plotLeft + 10;
-                const ly = plotTop + 10;
-                return (
-                  <g>
-                    <rect
-                      x={lx}
-                      y={ly}
-                      width={legendW}
-                      height={legendH}
-                      rx={4}
-                      fill="#ffffff"
-                      fillOpacity={0.92}
-                      stroke="#cbd5e1"
-                    />
-                    {items.map((item, idx) => {
-                      const rowY = ly + 14 + idx * 16;
-                      return (
-                        <g key={`leg-${item.id}`}>
+              {/* Camada de anotações (TMA T_g e DTA T_g/Exo/Endo) fora do clipPath */}
+              {plotLayout.smartLabels.length > 0 && (
+                <g transform={`translate(${plotLeft}, ${plotTop})`}>
+                  {plotLayout.smartLabels.map((lbl) => {
+                    const color = plotLayout.labelColors.get(lbl.id) ?? '#0f172a';
+                    return (
+                      <g key={`smart-${lbl.id}`}>
+                        {lbl.leaderLine && (
                           <line
-                            x1={lx + 8}
-                            y1={rowY - 3}
-                            x2={lx + 24}
-                            y2={rowY - 3}
-                            stroke={item.color}
-                            strokeWidth={item.isActive ? 2.4 : 1.6}
+                            x1={lbl.leaderLine.x1}
+                            y1={lbl.leaderLine.y1}
+                            x2={lbl.leaderLine.x2}
+                            y2={lbl.leaderLine.y2}
+                            stroke={color}
+                            strokeWidth={0.95}
+                            strokeDasharray="2.5,2"
+                            strokeOpacity={0.75}
                           />
-                          <text
-                            x={lx + 29}
-                            y={rowY}
-                            fontSize={10}
-                            fontWeight={item.isActive ? 600 : 400}
-                            fill="#0f172a"
-                          >
-                            {item.shortName}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </g>
-                );
-              })()}
+                        )}
+                        <LabelPill
+                          x={lbl.x}
+                          y={lbl.y}
+                          width={lbl.width}
+                          height={lbl.height}
+                          fillOpacity={0.9}
+                        />
+                        <SciText
+                          text={lbl.text}
+                          x={lbl.textX}
+                          y={lbl.textY}
+                          textAnchor="middle"
+                          fontSize={mode === 'tma' ? 10.5 : 10}
+                          fontWeight={600}
+                          fill={color}
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
 
-              {/* Seta de direção Endo / Exo em DTA */}
-              {mode === 'dta' && activeResult?.dta && (
-                <g transform={`translate(${plotRight - 72}, ${plotTop + 14})`}>
+              {/* Legenda SVG adaptativa quando há 2 ou mais amostras sobrepostas */}
+              {plotLayout.legendBox && plotLayout.legendItems.length >= 2 && (
+                <g
+                  transform={`translate(${plotLeft + plotLayout.legendBox.x}, ${plotTop + plotLayout.legendBox.y})`}
+                >
                   <rect
-                    x={-6}
-                    y={-10}
-                    width={68}
-                    height={22}
+                    x={0}
+                    y={0}
+                    width={plotLayout.legendBox.width}
+                    height={plotLayout.legendBox.height}
+                    rx={4}
+                    fill="#ffffff"
+                    fillOpacity={0.92}
+                    stroke="#cbd5e1"
+                  />
+                  {plotLayout.legendItems.map((item, idx) => {
+                    const rowY = 14 + idx * 16;
+                    return (
+                      <g key={`leg-${item.id}`}>
+                        <line
+                          x1={8}
+                          y1={rowY - 3}
+                          x2={24}
+                          y2={rowY - 3}
+                          stroke={item.color}
+                          strokeWidth={item.isActive ? 2.4 : 1.6}
+                        />
+                        <SciText
+                          text={item.shortName}
+                          x={29}
+                          y={rowY}
+                          fontSize={10}
+                          fontWeight={item.isActive ? 600 : 400}
+                          fill="#0f172a"
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+
+              {/* Seta de direção Endo / Exo em DTA posicionada via occupancyGrid */}
+              {mode === 'dta' && activeResult?.dta && plotLayout.exoBadgeBox && (
+                <g
+                  transform={`translate(${plotLeft + plotLayout.exoBadgeBox.x}, ${plotTop + plotLayout.exoBadgeBox.y})`}
+                >
+                  <rect
+                    x={0}
+                    y={0}
+                    width={plotLayout.exoBadgeBox.width}
+                    height={plotLayout.exoBadgeBox.height}
                     rx={4}
                     fill="#ffffff"
                     fillOpacity={0.92}
                     stroke="#cbd5e1"
                   />
                   <text
-                    x={28}
-                    y={5}
+                    x={plotLayout.exoBadgeBox.width / 2}
+                    y={14.5}
                     textAnchor="middle"
                     fontSize={10.5}
                     fontWeight={700}

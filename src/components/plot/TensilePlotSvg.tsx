@@ -1,5 +1,6 @@
 import { scaleLinear } from 'd3-scale';
 import { forwardRef, useId, useRef, useState } from 'react';
+import { estimateLabelWidth, LabelPill } from '../../core/plot/index.ts';
 import type { TensileParams, TensileResult } from '../../modules/tensile/index.ts';
 import type { PlotDisplayOptions } from './PlotToolbar.tsx';
 import {
@@ -116,6 +117,7 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
     },
     ref,
   ) {
+    const plotClipId = useId();
     const insetClipId = useId();
     const overlayRef = useRef<SVGRectElement>(null);
     const [dragState, setDragState] = useState<{
@@ -750,13 +752,16 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
         ? insetYScale(result.upperYieldMpa)
         : null;
 
-    const labelHaloProps = {
-      stroke: '#ffffff',
-      strokeWidth: 3.5,
-      paintOrder: 'stroke' as const,
-      strokeLinejoin: 'round' as const,
-      style: { fontFamily: FONT_FAMILY, paintOrder: 'stroke' as const },
-    };
+    const trueUtsPillW = estimateLabelWidth('UTS verd.', markerFontSize) + 6;
+    const trueUtsPillH = Math.ceil(markerFontSize * 1.45);
+    const trueUtsLabelX =
+      trueUtsCx !== null
+        ? Math.max(4, Math.min(trueUtsCx + 7, innerWidth - trueUtsPillW - 4))
+        : 0;
+    const trueUtsLabelY =
+      trueUtsCy !== null
+        ? Math.max(4, Math.min(trueUtsCy - trueUtsPillH - 6, innerHeight - trueUtsPillH - 4))
+        : 0;
 
     return (
       <svg
@@ -776,7 +781,7 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
         }}
       >
         <defs>
-          <clipPath id="plotmat-plot-area-clip">
+          <clipPath id={plotClipId}>
             <rect x={0} y={0} width={innerWidth} height={innerHeight} />
           </clipPath>
           <clipPath id={insetClipId}>
@@ -816,7 +821,7 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
         {/* Camadas internas da área de plotagem rigorosamente recortadas (compatível com svg2pdf.js) */}
         <g
           transform={`translate(${margin.left}, ${margin.top})`}
-          clipPath="url(#plotmat-plot-area-clip)"
+          clipPath={`url(#${plotClipId})`}
         >
           {/* Grade sutil */}
           {showGrid && (
@@ -976,26 +981,14 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
             activeIsVisible &&
             trueUtsCx !== null &&
             trueUtsCy !== null && (
-              <g>
-                <circle
-                  cx={trueUtsCx}
-                  cy={trueUtsCy}
-                  r={3.8}
-                  fill="#0f766e"
-                  stroke="#ffffff"
-                  strokeWidth={1.4}
-                />
-                <text
-                  x={Math.min(trueUtsCx + 7, innerWidth - 58)}
-                  y={Math.max(trueUtsCy - 10, 14)}
-                  fill="#115e59"
-                  fontSize={markerFontSize}
-                  fontWeight={600}
-                  {...labelHaloProps}
-                >
-                  UTS verd.
-                </text>
-              </g>
+              <circle
+                cx={trueUtsCx}
+                cy={trueUtsCy}
+                r={3.8}
+                fill="#0f766e"
+                stroke="#ffffff"
+                strokeWidth={1.4}
+              />
             )}
 
           {/* Reta de ajuste elástico (amostra ativa) */}
@@ -1124,6 +1117,37 @@ export const TensilePlotSvg = forwardRef<SVGSVGElement, TensilePlotSvgProps>(
             />
           )}
         </g>
+
+        {/* Rótulo UTS verd. fora do clipPath com LabelPill (compatível com svg2pdf.js) */}
+        {showTrueCurve &&
+          activeIsVisible &&
+          trueUtsCx !== null &&
+          trueUtsCy !== null &&
+          trueUtsCx >= 0 &&
+          trueUtsCx <= innerWidth &&
+          trueUtsCy >= 0 &&
+          trueUtsCy <= innerHeight && (
+            <g transform={`translate(${margin.left}, ${margin.top})`}>
+              <LabelPill
+                x={trueUtsLabelX}
+                y={trueUtsLabelY}
+                width={trueUtsPillW}
+                height={trueUtsPillH}
+                fillOpacity={0.9}
+              />
+              <text
+                x={trueUtsLabelX + trueUtsPillW / 2}
+                y={trueUtsLabelY + trueUtsPillH * 0.5 + markerFontSize * 0.34}
+                textAnchor="middle"
+                fill="#115e59"
+                fontSize={markerFontSize}
+                fontWeight={600}
+                style={{ fontFamily: FONT_FAMILY }}
+              >
+                UTS verd.
+              </text>
+            </g>
+          )}
 
         {/* Zoom da região elástica (Inset) */}
         {activeIsVisible &&

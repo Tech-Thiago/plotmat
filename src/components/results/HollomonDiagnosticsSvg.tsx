@@ -1,4 +1,5 @@
 import { scaleLinear } from 'd3-scale';
+import { SciText } from '../../core/plot/index.ts';
 import type { HollomonFitResult } from '../../modules/tensile/index.ts';
 import { formatDisplayNumber } from '../upload/localeNumber.ts';
 
@@ -148,7 +149,14 @@ export function HollomonDiagnosticsSvg({
             fontVariantNumeric: 'tabular-nums',
           }}
         >
-          <rect x={0} y={0} width={WIDTH} height={HEIGHT} fill={palette.bg} />
+          <rect
+            data-export-bg="true"
+            x={0}
+            y={0}
+            width={WIDTH}
+            height={HEIGHT}
+            fill={palette.bg}
+          />
 
           {/* Reta ajustada ln K + n ln eps_v */}
           <line
@@ -296,7 +304,8 @@ export function HollomonDiagnosticsSvg({
             );
           })}
 
-          <text
+          <SciText
+            text="ln(ε_v)"
             x={MARGIN.left + INNER_W / 2}
             y={HEIGHT - 8}
             textAnchor="middle"
@@ -304,10 +313,9 @@ export function HollomonDiagnosticsSvg({
             fontSize={10.5}
             fontWeight={600}
             style={{ fontFamily: FONT_FAMILY }}
-          >
-            ln(ε_v)
-          </text>
-          <text
+          />
+          <SciText
+            text="ln(σ_v / MPa)"
             x={14}
             y={MARGIN.top + INNER_H / 2}
             textAnchor="middle"
@@ -316,9 +324,7 @@ export function HollomonDiagnosticsSvg({
             fontWeight={600}
             transform={`rotate(-90 14 ${MARGIN.top + INNER_H / 2})`}
             style={{ fontFamily: FONT_FAMILY }}
-          >
-            ln(σ_v / MPa)
-          </text>
+          />
         </svg>
       </div>
 
@@ -348,7 +354,14 @@ export function HollomonDiagnosticsSvg({
             fontVariantNumeric: 'tabular-nums',
           }}
         >
-          <rect x={0} y={0} width={WIDTH} height={HEIGHT} fill={palette.bg} />
+          <rect
+            data-export-bg="true"
+            x={0}
+            y={0}
+            width={WIDTH}
+            height={HEIGHT}
+            fill={palette.bg}
+          />
 
           {/* Linha horizontal tracejada em zero */}
           <line
@@ -466,7 +479,8 @@ export function HollomonDiagnosticsSvg({
             );
           })}
 
-          <text
+          <SciText
+            text="ln(ε_v)"
             x={MARGIN.left + INNER_W / 2}
             y={HEIGHT - 8}
             textAnchor="middle"
@@ -474,10 +488,9 @@ export function HollomonDiagnosticsSvg({
             fontSize={10.5}
             fontWeight={600}
             style={{ fontFamily: FONT_FAMILY }}
-          >
-            ln(ε_v)
-          </text>
-          <text
+          />
+          <SciText
+            text="Resíduo ln(σ_v)"
             x={14}
             y={MARGIN.top + INNER_H / 2}
             textAnchor="middle"
@@ -486,9 +499,7 @@ export function HollomonDiagnosticsSvg({
             fontWeight={600}
             transform={`rotate(-90 14 ${MARGIN.top + INNER_H / 2})`}
             style={{ fontFamily: FONT_FAMILY }}
-          >
-            Resíduo ln(σ_v)
-          </text>
+          />
         </svg>
       </div>
     </div>

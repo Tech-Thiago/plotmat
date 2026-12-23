@@ -14,6 +14,18 @@ import {
   exportSvgFile,
   sanitizeFileNameBase,
 } from '../../core/export/index.ts';
+import {
+  createOccupancyGrid,
+  estimateLabelWidth,
+  formatLogTickSci,
+  LabelPill,
+  placeFloatingBox,
+  placeSmartLabels,
+  SciText,
+  type GridPoint,
+  type LegendCorner,
+  type SmartLabelInput,
+} from '../../core/plot/index.ts';
 import type { RheologyResult } from '../../modules/rheology/index.ts';
 import type { AxisLimits } from '../plot/types.ts';
 
@@ -65,45 +77,12 @@ const SVG_WIDTH = 760;
 const SVG_HEIGHT = 440;
 const FONT_FAMILY = "'Inter', Arial, Helvetica, sans-serif";
 
-const SUPERSCRIPTS: Record<string, string> = {
-  '-': '⁻',
-  '0': '⁰',
-  '1': '¹',
-  '2': '²',
-  '3': '³',
-  '4': '⁴',
-  '5': '⁵',
-  '6': '⁶',
-  '7': '⁷',
-  '8': '⁸',
-  '9': '⁹',
-};
-
-function toSuperscript(n: number): string {
-  return String(n)
-    .split('')
-    .map((ch) => SUPERSCRIPTS[ch] ?? ch)
-    .join('');
-}
-
 function fmtLinearTick(v: number, span: number): string {
   if (Math.abs(v) < 1e-12) return '0';
   if (span < 0.2) return v.toFixed(3).replace('.', ',');
   if (span < 3) return v.toFixed(2).replace('.', ',');
   if (span < 30) return v.toFixed(1).replace('.', ',');
   return Math.round(v).toString();
-}
-
-function fmtLogTick(v: number): string {
-  if (!Number.isFinite(v) || v <= 0) return '';
-  const exp = Math.round(Math.log10(v));
-  const pow = 10 ** exp;
-  if (Math.abs(v - pow) / pow > 1e-3) return '';
-  if (exp === -2) return '0,01';
-  if (exp === -1) return '0,1';
-  if (exp === 0) return '1';
-  if (exp === 1) return '10';
-  return `10${toSuperscript(exp)}`;
 }
 
 function generateLogTicks(
@@ -113,21 +92,42 @@ function generateLogTicks(
 ): number[] {
   const [dMin, dMax] = domain;
   if (dMin <= 0 || dMax <= dMin) return [];
-  const expMin = Math.ceil(Math.log10(dMin) - 1e-9);
-  const expMax = Math.floor(Math.log10(dMax) + 1e-9);
+  const expMin = Math.floor(Math.log10(dMin));
+  const expMax = Math.ceil(Math.log10(dMax));
 
-  const raw: number[] = [];
+  const powers: number[] = [];
   for (let e = expMin; e <= expMax; e += 1) {
-    raw.push(10 ** e);
+    const val = 10 ** e;
+    if (val >= dMin * (1 - 1e-9) && val <= dMax * (1 + 1e-9)) {
+      powers.push(val);
+    }
   }
-  if (raw.length === 0) {
+
+  let candidates: number[] = powers;
+  // Em zoom sub-década (menos de 2 potências de 10 visíveis), inclui multiplicadores 1, 2, 5
+  if (powers.length < 3) {
+    const dense: number[] = [];
+    for (let e = expMin; e <= expMax; e += 1) {
+      for (const mult of [1, 2, 5]) {
+        const val = mult * 10 ** e;
+        if (val >= dMin * (1 - 1e-9) && val <= dMax * (1 + 1e-9)) {
+          dense.push(val);
+        }
+      }
+    }
+    if (dense.length > powers.length) {
+      candidates = dense;
+    }
+  }
+
+  if (candidates.length === 0) {
     return [dMin, dMax];
   }
 
   // Filtra ticks que ficariam muito próximos em pixels (anticolisão)
   const kept: number[] = [];
   let lastPos: number | null = null;
-  for (const val of raw) {
+  for (const val of candidates) {
     const pos = scale(val);
     if (!Number.isFinite(pos)) continue;
     if (lastPos === null || Math.abs(pos - lastPos) >= minPixelGap) {
@@ -135,7 +135,7 @@ function generateLogTicks(
       lastPos = pos;
     }
   }
-  return kept;
+  return kept.length > 0 ? kept : [dMin, dMax];
 }
 
 function buildPath(
@@ -225,11 +225,11 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
     const plotWidth = plotRight - plotLeft;
     const plotHeight = plotBottom - plotTop;
 
-    const { xDomain, yDomain, xLabel, yLabel, effLogX, effLogY } = useMemo(() => {
+    const { xDomain, baseYDomain, xLabel, yLabel, effLogX, effLogY } = useMemo(() => {
       if (!activeResult) {
         return {
           xDomain: [0.1, 100] as [number, number],
-          yDomain: [0.1, 100] as [number, number],
+          baseYDomain: [0.1, 100] as [number, number],
           xLabel: 'Taxa de cisalhamento γ̇ (s⁻¹)',
           yLabel: 'Tensão de cisalhamento τ (Pa)',
           effLogX: options.logX,
@@ -343,7 +343,7 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
 
       return {
         xDomain: [finalXMin, finalXMax] as [number, number],
-        yDomain: [finalYMin, finalYMax] as [number, number],
+        baseYDomain: [finalYMin, finalYMax] as [number, number],
         xLabel: xLbl,
         yLabel: yLbl,
         effLogX: useLogX,
@@ -357,14 +357,6 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
           ? scaleLog().domain(xDomain).range([plotLeft, plotRight])
           : scaleLinear().domain(xDomain).range([plotLeft, plotRight]),
       [effLogX, xDomain, plotLeft, plotRight],
-    );
-
-    const yScale = useMemo(
-      () =>
-        effLogY
-          ? scaleLog().domain(yDomain).range([plotBottom, plotTop])
-          : scaleLinear().domain(yDomain).range([plotBottom, plotTop]),
-      [effLogY, yDomain, plotBottom, plotTop],
     );
 
     // Escala secundária direita (tan δ ou |η*|) no modo oscilatório
@@ -404,13 +396,6 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
           ? generateLogTicks(xDomain, xScale, 44)
           : xScale.ticks(7),
       [effLogX, xDomain, xScale],
-    );
-    const yTicks = useMemo(
-      () =>
-        effLogY
-          ? generateLogTicks(yDomain, yScale, 32)
-          : yScale.ticks(6),
-      [effLogY, yDomain, yScale],
     );
 
     const isZoomed =
@@ -522,64 +507,308 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
       return items;
     }, [hasSecondaryAxis, mode, options.oscSecondaryOverlay, series]);
 
-    // Posição anticolisão para anotação de crossover e LVR
-    const oscAnnotations = useMemo(() => {
-      if (mode !== 'oscillatory' || !osc) return null;
-      const cross =
-        options.showCrossoverMarker && osc.crossover
-          ? {
-              cx: xScale(osc.crossover.xValue),
-              cy: yScale(osc.crossover.modulusPa),
-              text:
+    // Motor compartilhado de ocupação 2D com headroom automático em modo linear
+    const { yDomain, yScale, plotLayout } = useMemo(() => {
+      const makeYScale = (dom: [number, number]) =>
+        effLogY
+          ? scaleLog().domain(dom).range([plotBottom, plotTop])
+          : scaleLinear().domain(dom).range([plotBottom, plotTop]);
+
+      const runLayout = (currentYScale: (v: number) => number) => {
+        const grid = createOccupancyGrid(plotWidth, plotHeight, 4);
+
+        const toLocalPoints = (
+          xs: readonly number[],
+          ys: readonly number[],
+          yMap: (v: number) => number,
+          useLogY: boolean,
+        ): GridPoint[] => {
+          const pts: GridPoint[] = [];
+          for (let i = 0; i < xs.length; i += 1) {
+            const x = xs[i];
+            const y = ys[i];
+            if (
+              !Number.isFinite(x) ||
+              !Number.isFinite(y) ||
+              (effLogX && x <= 0) ||
+              (useLogY && y <= 0)
+            ) {
+              pts.push({ x: Number.NaN, y: Number.NaN });
+              continue;
+            }
+            pts.push({ x: xScale(x) - plotLeft, y: yMap(y) - plotTop });
+          }
+          return pts;
+        };
+
+        // 1. Rasteriza todas as curvas, ajustes e marcadores visíveis na grade
+        if (mode === 'flow') {
+          const compat = series.filter((s) => s.result.mode === 'flow' && s.result.flow);
+          for (const s of compat) {
+            const fl = s.result.flow!;
+            const ys =
+              options.flowYMode === 'viscosity' ? fl.viscosityPaS : fl.shearStressPa;
+            const dataPts = toLocalPoints(fl.shearRate, ys, currentYScale, effLogY);
+            grid.markPolyline(dataPts, 100, 4);
+            for (const pt of dataPts) {
+              if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+                grid.markPoint(pt.x, pt.y, 5, 120);
+              }
+            }
+            const sel = fl.selectedModel;
+            if (options.showFitCurve && sel.valid) {
+              const fitYs =
+                options.flowYMode === 'viscosity'
+                  ? sel.curveViscosityPaS
+                  : sel.curveStressPa;
+              const fitPts = toLocalPoints(sel.curveShearRate, fitYs, currentYScale, effLogY);
+              grid.markPolyline(fitPts, 100, 3);
+            }
+          }
+        } else if (osc) {
+          const gpPts = toLocalPoints(osc.xValues, osc.storageModulusPa, currentYScale, effLogY);
+          const gppPts = toLocalPoints(osc.xValues, osc.lossModulusPa, currentYScale, effLogY);
+          grid.markPolyline(gpPts, 100, 4);
+          grid.markPolyline(gppPts, 100, 4);
+          for (const pt of gpPts) {
+            if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+              grid.markPoint(pt.x, pt.y, 4.5, 120);
+            }
+          }
+          for (const pt of gppPts) {
+            if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+              grid.markPoint(pt.x, pt.y, 4.5, 120);
+            }
+          }
+          if (secondaryAxis) {
+            const secPts = toLocalPoints(
+              osc.xValues,
+              secondaryAxis.vals,
+              secondaryAxis.scale,
+              secondaryAxis.useLog,
+            );
+            grid.markPolyline(secPts, 100, 3);
+          }
+          if (options.showLvrMarker && osc.lvr) {
+            const lvrLocalX = xScale(osc.lvr.lvrLimitX) - plotLeft;
+            if (Number.isFinite(lvrLocalX) && lvrLocalX >= 0 && lvrLocalX <= plotWidth) {
+              grid.markPolyline(
+                [
+                  { x: lvrLocalX, y: 0 },
+                  { x: lvrLocalX, y: plotHeight },
+                ],
+                60,
+                2,
+              );
+            }
+          }
+          if (options.showCrossoverMarker && osc.crossover) {
+            const cx = xScale(osc.crossover.xValue) - plotLeft;
+            const cy = currentYScale(osc.crossover.modulusPa) - plotTop;
+            if (Number.isFinite(cx) && Number.isFinite(cy)) {
+              grid.markPoint(cx, cy, 8, 150);
+            }
+          }
+        }
+
+        // 2. Posiciona legenda adaptativamente via placeFloatingBox
+        const legendW =
+          legendItems.length > 0
+            ? Math.min(
+                plotWidth - 20,
+                Math.max(
+                  148,
+                  ...legendItems.map((it) => estimateLabelWidth(it.label, 10.5) + 34),
+                ),
+              )
+            : 0;
+        const legendH = legendItems.length > 0 ? legendItems.length * 18 + 10 : 0;
+        const legendOrder: LegendCorner[] =
+          mode === 'flow' && options.flowYMode === 'viscosity'
+            ? ['top-right', 'bottom-left', 'top-left', 'bottom-right', 'top-center', 'bottom-center']
+            : ['top-left', 'bottom-left', 'top-right', 'bottom-right', 'top-center', 'bottom-center'];
+
+        const legendBox =
+          legendItems.length > 0
+            ? placeFloatingBox(
+                grid,
+                { width: legendW, height: legendH },
+                { width: plotWidth, height: plotHeight },
+                { preferredOrder: legendOrder, margin: 10 },
+              )
+            : null;
+
+        // 3. Posiciona caixa de R² do modelo ativo (modo fluxo) sem colidir com legenda ou curva
+        const r2Text =
+          mode === 'flow' &&
+          activeResult?.flow &&
+          options.showFitCurve &&
+          activeResult.flow.selectedModel.valid
+            ? `${activeResult.flow.selectedModel.name} · R² = ${activeResult.flow.selectedModel.r2
+                .toFixed(4)
+                .replace('.', ',')}`
+            : null;
+        const r2Box = r2Text
+          ? placeFloatingBox(
+              grid,
+              {
+                width: Math.min(plotWidth - 20, estimateLabelWidth(r2Text, 10.5) + 18),
+                height: 26,
+              },
+              { width: plotWidth, height: plotHeight },
+              {
+                preferredOrder:
+                  options.flowYMode === 'viscosity'
+                    ? ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'bottom-center', 'top-center']
+                    : ['bottom-right', 'bottom-left', 'top-right', 'top-left', 'bottom-center', 'top-center'],
+                margin: 10,
+              },
+            )
+          : null;
+
+        // 4. Posiciona TODOS os rótulos oscilatórios (Crossover + LVR) juntos em uma única passada
+        const labelInputs: SmartLabelInput[] = [];
+        const labelColors = new Map<string, string>();
+        let crossMarker: { x: number; y: number } | null = null;
+        let lvrLineX: number | null = null;
+
+        if (mode === 'oscillatory' && osc) {
+          if (options.showCrossoverMarker && osc.crossover) {
+            const cx = xScale(osc.crossover.xValue) - plotLeft;
+            const cy = currentYScale(osc.crossover.modulusPa) - plotTop;
+            if (
+              Number.isFinite(cx) &&
+              Number.isFinite(cy) &&
+              cx >= 0 &&
+              cx <= plotWidth &&
+              cy >= 0 &&
+              cy <= plotHeight
+            ) {
+              crossMarker = { x: cx + plotLeft, y: cy + plotTop };
+              const crossText =
                 osc.subtype === 'frequency_sweep'
                   ? `Crossover: ω_c = ${fmtSmart(osc.crossover.xValue)} rad/s`
-                  : `Fluxo: ${osc.xUnitLabel === '%' ? 'γ_c' : 'τ_c'} = ${fmtSmart(osc.crossover.xValue)} ${osc.xUnitLabel}`,
+                  : `Fluxo: ${osc.xUnitLabel === '%' ? 'γ_c' : 'τ_c'} = ${fmtSmart(osc.crossover.xValue)} ${osc.xUnitLabel}`;
+              labelInputs.push({
+                id: 'crossover',
+                text: crossText,
+                anchorX: cx,
+                anchorY: cy,
+                priority: 10,
+                fontSize: 10.5,
+                preferredSide: 'top',
+                maxOffsetPx: secondaryAxis ? 90 : 60,
+              });
+              labelColors.set('crossover', '#0F172A');
             }
-          : null;
+          }
 
-      const lvr =
-        options.showLvrMarker && osc.lvr
-          ? {
-              lx: xScale(osc.lvr.lvrLimitX),
-              text: `LVR (${fmtSmart(osc.lvr.lvrLimitX)} ${osc.xUnitLabel})`,
+          if (options.showLvrMarker && osc.lvr) {
+            const lx = xScale(osc.lvr.lvrLimitX) - plotLeft;
+            if (Number.isFinite(lx) && lx >= 0 && lx <= plotWidth) {
+              lvrLineX = lx + plotLeft;
+              let anchorY = 26;
+              if (osc.xValues.length > 0) {
+                let bestIdx = 0;
+                let bestDist = Infinity;
+                for (let i = 0; i < osc.xValues.length; i += 1) {
+                  const d = Math.abs(osc.xValues[i] - osc.lvr.lvrLimitX);
+                  if (d < bestDist) {
+                    bestDist = d;
+                    bestIdx = i;
+                  }
+                }
+                const gpVal = osc.storageModulusPa[bestIdx];
+                if (Number.isFinite(gpVal) && (!effLogY || gpVal > 0)) {
+                  const py = currentYScale(gpVal) - plotTop;
+                  if (Number.isFinite(py)) {
+                    anchorY = Math.max(18, Math.min(plotHeight - 18, py));
+                  }
+                }
+              }
+              labelInputs.push({
+                id: 'lvr',
+                text: `LVR (${fmtSmart(osc.lvr.lvrLimitX)} ${osc.xUnitLabel})`,
+                anchorX: lx,
+                anchorY,
+                priority: 8,
+                fontSize: 10.5,
+                preferredSide: 'top',
+              });
+              labelColors.set('lvr', '#6D28D9');
             }
-          : null;
+          }
+        }
 
-      let crossLabelX = cross ? cross.cx + 10 : 0;
-      let crossLabelY = cross ? cross.cy - 12 : 0;
-      let crossAnchor: 'start' | 'end' = 'start';
-      if (cross) {
-        if (crossLabelX + 165 > plotRight) {
-          crossLabelX = cross.cx - 10;
-          crossAnchor = 'end';
-        }
-        if (crossLabelY < plotTop + 22) {
-          crossLabelY = cross.cy + 18;
-        }
-      }
+        const smartLabels = placeSmartLabels(
+          grid,
+          labelInputs,
+          { width: plotWidth, height: plotHeight },
+          { margin: 8 },
+        );
 
-      let lvrLabelX = lvr ? lvr.lx + 6 : 0;
-      let lvrLabelY = plotTop + 18;
-      let lvrAnchor: 'start' | 'end' = 'start';
-      if (lvr) {
-        if (lvrLabelX + 115 > plotRight) {
-          lvrLabelX = lvr.lx - 6;
-          lvrAnchor = 'end';
-        }
-        if (cross && Math.abs(lvrLabelX - crossLabelX) < 110 && Math.abs(lvrLabelY - crossLabelY) < 22) {
-          lvrLabelY = plotBottom - 12;
-        }
+        return {
+          legendBox,
+          r2Box,
+          r2Text,
+          crossMarker,
+          lvrLineX,
+          smartLabels,
+          labelColors,
+        };
+      };
+
+      let resolvedYDomain: [number, number] = baseYDomain;
+      let resolvedYScale = makeYScale(resolvedYDomain);
+      let layout = runLayout(resolvedYScale);
+
+      // Em escala linear sem limite superior manual, expande o topo em +18% quando todos os cantos colidem
+      if (
+        !effLogY &&
+        options.axisLimits.yMax === null &&
+        layout.legendBox?.needsHeadroom
+      ) {
+        const span = Math.max(1e-9, resolvedYDomain[1] - resolvedYDomain[0]);
+        resolvedYDomain = [resolvedYDomain[0], resolvedYDomain[0] + span * 1.18];
+        resolvedYScale = makeYScale(resolvedYDomain);
+        layout = runLayout(resolvedYScale);
       }
 
       return {
-        cross: cross
-          ? { ...cross, labelX: crossLabelX, labelY: crossLabelY, anchor: crossAnchor }
-          : null,
-        lvr: lvr
-          ? { ...lvr, labelX: lvrLabelX, labelY: lvrLabelY, anchor: lvrAnchor }
-          : null,
+        yDomain: resolvedYDomain,
+        yScale: resolvedYScale,
+        plotLayout: layout,
       };
-    }, [mode, options.showCrossoverMarker, options.showLvrMarker, osc, plotBottom, plotRight, plotTop, xScale, yScale]);
+    }, [
+      activeResult,
+      baseYDomain,
+      effLogX,
+      effLogY,
+      legendItems,
+      mode,
+      options.axisLimits.yMax,
+      options.flowYMode,
+      options.showCrossoverMarker,
+      options.showFitCurve,
+      options.showLvrMarker,
+      osc,
+      plotBottom,
+      plotHeight,
+      plotLeft,
+      plotTop,
+      plotWidth,
+      secondaryAxis,
+      series,
+      xScale,
+    ]);
+
+    const yTicks = useMemo(
+      () =>
+        effLogY
+          ? generateLogTicks(yDomain, yScale, 32)
+          : yScale.ticks(6),
+      [effLogY, yDomain, yScale],
+    );
 
     return (
       <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
@@ -792,7 +1021,14 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
               onMouseUp={handleMouseUp}
               onMouseLeave={handleMouseUp}
             >
-              <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} fill="#FFFFFF" />
+              <rect
+                data-export-bg="true"
+                x={0}
+                y={0}
+                width={SVG_WIDTH}
+                height={SVG_HEIGHT}
+                fill="#FFFFFF"
+              />
 
               <defs>
                 <clipPath id={clipId}>
@@ -807,16 +1043,15 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
 
               {/* Título */}
               {options.title.trim() && (
-                <text
+                <SciText
+                  text={options.title}
                   x={SVG_WIDTH / 2}
                   y={24}
                   textAnchor="middle"
                   fontSize={14}
                   fontWeight={700}
                   fill="#0F172A"
-                >
-                  {options.title}
-                </text>
+                />
               )}
 
               {/* Grade */}
@@ -929,10 +1164,10 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
                 {mode === 'oscillatory' && osc && (
                   <g>
                     {/* Linha vertical LVR */}
-                    {oscAnnotations?.lvr && (
+                    {plotLayout.lvrLineX !== null && (
                       <line
-                        x1={oscAnnotations.lvr.lx}
-                        x2={oscAnnotations.lvr.lx}
+                        x1={plotLayout.lvrLineX}
+                        x2={plotLayout.lvrLineX}
                         y1={plotTop}
                         y2={plotBottom}
                         stroke="#7C3AED"
@@ -1019,42 +1254,16 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
                       );
                     })}
 
-                    {/* Marcador de Crossover */}
-                    {oscAnnotations?.cross && (
-                      <g>
-                        <circle
-                          cx={oscAnnotations.cross.cx}
-                          cy={oscAnnotations.cross.cy}
-                          r={6}
-                          fill="#FEF08A"
-                          stroke="#0F172A"
-                          strokeWidth={1.8}
-                        />
-                        <text
-                          x={oscAnnotations.cross.labelX}
-                          y={oscAnnotations.cross.labelY}
-                          textAnchor={oscAnnotations.cross.anchor}
-                          fontSize={11}
-                          fontWeight={600}
-                          fill="#0F172A"
-                        >
-                          {oscAnnotations.cross.text}
-                        </text>
-                      </g>
-                    )}
-
-                    {/* Rótulo da LVR */}
-                    {oscAnnotations?.lvr && (
-                      <text
-                        x={oscAnnotations.lvr.labelX}
-                        y={oscAnnotations.lvr.labelY}
-                        textAnchor={oscAnnotations.lvr.anchor}
-                        fontSize={11}
-                        fontWeight={600}
-                        fill="#6D28D9"
-                      >
-                        {oscAnnotations.lvr.text}
-                      </text>
+                    {/* Marcador de Crossover (ponto no clip das curvas) */}
+                    {plotLayout.crossMarker && (
+                      <circle
+                        cx={plotLayout.crossMarker.x}
+                        cy={plotLayout.crossMarker.y}
+                        r={6}
+                        fill="#FEF08A"
+                        stroke="#0F172A"
+                        strokeWidth={1.8}
+                      />
                     )}
                   </g>
                 )}
@@ -1080,7 +1289,7 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
                 {xTicks.map((t, i) => {
                   const px = xScale(t);
                   const txt = effLogX
-                    ? fmtLogTick(t)
+                    ? formatLogTickSci(t)
                     : fmtLinearTick(t, xDomain[1] - xDomain[0]);
                   return (
                     <g key={`tx-${i}`} transform={`translate(${px}, ${plotBottom})`}>
@@ -1113,7 +1322,7 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
                 {yTicks.map((t, i) => {
                   const py = yScale(t);
                   const txt = effLogY
-                    ? fmtLogTick(t)
+                    ? formatLogTickSci(t)
                     : fmtLinearTick(t, yDomain[1] - yDomain[0]);
                   return (
                     <g key={`ty-${i}`} transform={`translate(${plotLeft}, ${py})`}>
@@ -1147,7 +1356,7 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
                   {secondaryAxis.ticks.map((t, i) => {
                     const py = secondaryAxis.scale(t);
                     const txt = secondaryAxis.useLog
-                      ? fmtLogTick(t)
+                      ? formatLogTickSci(t)
                       : fmtLinearTick(
                           t,
                           secondaryAxis.domain[1] - secondaryAxis.domain[0],
@@ -1179,20 +1388,57 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
                 </g>
               )}
 
-              {/* Legenda limpa dentro do gráfico */}
-              {legendItems.length > 0 && (
+              {/* Camada de anotações (Crossover e LVR) fora do clipPath das curvas */}
+              {plotLayout.smartLabels.length > 0 && (
+                <g transform={`translate(${plotLeft}, ${plotTop})`}>
+                  {plotLayout.smartLabels.map((lbl) => {
+                    const color = plotLayout.labelColors.get(lbl.id) ?? '#0F172A';
+                    return (
+                      <g key={`ann-${lbl.id}`}>
+                        {lbl.leaderLine && (
+                          <line
+                            x1={lbl.leaderLine.x1}
+                            y1={lbl.leaderLine.y1}
+                            x2={lbl.leaderLine.x2}
+                            y2={lbl.leaderLine.y2}
+                            stroke={color}
+                            strokeWidth={1}
+                            strokeDasharray="3,2"
+                            strokeOpacity={0.75}
+                          />
+                        )}
+                        <LabelPill
+                          x={lbl.x}
+                          y={lbl.y}
+                          width={lbl.width}
+                          height={lbl.height}
+                          fillOpacity={0.9}
+                        />
+                        <SciText
+                          text={lbl.text}
+                          x={lbl.textX}
+                          y={lbl.textY}
+                          textAnchor="middle"
+                          fontSize={10.5}
+                          fontWeight={600}
+                          fill={color}
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+
+              {/* Legenda adaptativa fora do clipPath */}
+              {plotLayout.legendBox && legendItems.length > 0 && (
                 <g
-                  transform={`translate(${
-                    mode === 'flow' && options.flowYMode === 'viscosity'
-                      ? plotRight - 178
-                      : plotLeft + 12
-                  }, ${plotTop + 10})`}
+                  transform={`translate(${plotLeft + plotLayout.legendBox.x}, ${plotTop + plotLayout.legendBox.y})`}
                 >
                   <rect
                     x={0}
                     y={0}
-                    width={168}
-                    height={legendItems.length * 18 + 10}
+                    width={plotLayout.legendBox.width}
+                    height={plotLayout.legendBox.height}
                     rx={4}
                     fill="#FFFFFF"
                     fillOpacity={0.92}
@@ -1226,58 +1472,46 @@ export const RheologyPlotSvg = forwardRef<SVGSVGElement, RheologyPlotSvgProps>(
                             strokeWidth={1.4}
                           />
                         )}
-                        <text
+                        <SciText
+                          text={item.label}
                           x={24}
                           dy="0.34em"
                           fontSize={10.5}
                           fontWeight={500}
                           fill="#0F172A"
-                        >
-                          {item.label}
-                        </text>
+                        />
                       </g>
                     );
                   })}
                 </g>
               )}
 
-              {/* Caixa discreta com R² do modelo ativo em modo fluxo */}
-              {mode === 'flow' &&
-                activeResult?.flow &&
-                options.showFitCurve &&
-                activeResult.flow.selectedModel.valid && (
-                  <g
-                    transform={`translate(${
-                      options.flowYMode === 'viscosity'
-                        ? plotLeft + 12
-                        : plotRight - 188
-                    }, ${plotBottom - 36})`}
-                  >
-                    <rect
-                      x={0}
-                      y={0}
-                      width={176}
-                      height={26}
-                      rx={4}
-                      fill="#F8FAFC"
-                      fillOpacity={0.92}
-                      stroke="#CBD5E1"
-                      strokeWidth={0.8}
-                    />
-                    <text
-                      x={8}
-                      y={16}
-                      fontSize={10.5}
-                      fontWeight={600}
-                      fill="#1E293B"
-                    >
-                      {activeResult.flow.selectedModel.name} · R² ={' '}
-                      {activeResult.flow.selectedModel.r2
-                        .toFixed(4)
-                        .replace('.', ',')}
-                    </text>
-                  </g>
-                )}
+              {/* Caixa adaptativa com R² do modelo ativo em modo fluxo */}
+              {plotLayout.r2Box && plotLayout.r2Text && (
+                <g
+                  transform={`translate(${plotLeft + plotLayout.r2Box.x}, ${plotTop + plotLayout.r2Box.y})`}
+                >
+                  <rect
+                    x={0}
+                    y={0}
+                    width={plotLayout.r2Box.width}
+                    height={plotLayout.r2Box.height}
+                    rx={4}
+                    fill="#F8FAFC"
+                    fillOpacity={0.93}
+                    stroke="#CBD5E1"
+                    strokeWidth={0.85}
+                  />
+                  <SciText
+                    text={plotLayout.r2Text}
+                    x={8}
+                    y={16.5}
+                    fontSize={10.5}
+                    fontWeight={600}
+                    fill="#1E293B"
+                  />
+                </g>
+              )}
             </svg>
           </div>
 

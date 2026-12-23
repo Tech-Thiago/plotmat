@@ -18,6 +18,17 @@ import {
   exportSvgFile,
   sanitizeFileNameBase,
 } from '../../core/export/index.ts';
+import {
+  createOccupancyGrid,
+  estimateLabelWidth,
+  LabelPill,
+  placeFloatingBox,
+  placeSmartLabels,
+  SciText,
+  type GridPoint,
+  type LegendCorner,
+  type SmartLabelInput,
+} from '../../core/plot/index.ts';
 import type { FtirResult } from '../../modules/ftir/index.ts';
 import type { AxisLimits, LineWidthOption } from '../plot/types.ts';
 import { AppSelect, Switch } from '../ui/index.ts';
@@ -436,78 +447,6 @@ export const FtirPlotSvg = forwardRef<SVGSVGElement, FtirPlotSvgProps>(
       plotData?.curves[0] ??
       null;
 
-    // Marcadores de bandas anticolisão para a amostra ativa
-    const bandMarkers = useMemo(() => {
-      if (!options.showBandMarkers || !activeCurveItem) return [];
-      const { entry, offset } = activeCurveItem;
-      const bandsSortedByStrength = [...entry.result.bands].sort(
-        (a, b) => b.absorbanceNet - a.absorbanceNet,
-      );
-
-      const placed: Array<{
-        px: number;
-        pyApex: number;
-        labelY: number;
-        label: string;
-        wavenumberCm1: number;
-      }> = [];
-
-      const TIER_HEIGHTS = [17, 30, 43];
-      const MIN_GAP_PX = 42;
-
-      for (const band of bandsSortedByStrength) {
-        const px = xScale(band.wavenumberCm1);
-        if (!Number.isFinite(px) || px < 16 || px > innerWidth - 16) {
-          continue;
-        }
-
-        const absVal = options.showBaseline
-          ? (entry.result.absorbancePreprocessed[band.index] ??
-              band.absorbanceTotal)
-          : band.absorbanceNet;
-        const yVal =
-          (isTransmittance ? absToTransmittancePct(absVal) : absVal) + offset;
-        const pyApex = yScale(yVal);
-        if (!Number.isFinite(pyApex)) continue;
-
-        let chosenY: number | null = null;
-        for (const dy of TIER_HEIGHTS) {
-          const candidateY = isTransmittance ? pyApex + dy + 6 : pyApex - dy;
-          if (candidateY < 11 || candidateY > innerHeight - 6) continue;
-          const overlaps = placed.some(
-            (other) =>
-              Math.abs(other.px - px) < MIN_GAP_PX &&
-              Math.abs(other.labelY - candidateY) < 12,
-          );
-          if (!overlaps) {
-            chosenY = candidateY;
-            break;
-          }
-        }
-
-        if (chosenY !== null) {
-          placed.push({
-            px,
-            pyApex,
-            labelY: chosenY,
-            label: `${Math.round(band.wavenumberCm1)}`,
-            wavenumberCm1: band.wavenumberCm1,
-          });
-        }
-      }
-
-      return placed;
-    }, [
-      options.showBandMarkers,
-      options.showBaseline,
-      activeCurveItem,
-      isTransmittance,
-      xScale,
-      yScale,
-      innerWidth,
-      innerHeight,
-    ]);
-
     const resolvedTitle = options.title.trim();
     const frameStroke = options.publicationMode ? '#0f172a' : '#334155';
     const frameWidth = options.publicationMode ? 1.25 : 1.05;
@@ -518,19 +457,136 @@ export const FtirPlotSvg = forwardRef<SVGSVGElement, FtirPlotSvgProps>(
       !isStacked && plotData !== null && plotData.curves.length >= 2;
     const legendFontSize = 11.5;
     const legendLineH = 18;
-    const maxLegendChars = plotData
-      ? plotData.curves.reduce(
-          (m, c) => Math.max(m, truncateText(c.entry.name, 26).length),
-          10,
-        )
-      : 10;
-    const legendBoxW = Math.min(
-      innerWidth - 24,
-      Math.max(150, Math.round(maxLegendChars * 6.8 + 38)),
-    );
+    const legendBoxW =
+      showOverlayLegend && plotData
+        ? Math.min(
+            innerWidth - 24,
+            Math.max(
+              150,
+              ...plotData.curves.map(
+                (c) =>
+                  estimateLabelWidth(truncateText(c.entry.name, 26), legendFontSize) +
+                  42,
+              ),
+            ),
+          )
+        : 0;
     const legendBoxH = (plotData?.curves.length ?? 0) * legendLineH + 14;
-    const legendX = isTransmittance ? 12 : innerWidth - legendBoxW - 12;
-    const legendY = isTransmittance ? innerHeight - legendBoxH - 12 : 12;
+
+    // Motor compartilhado de ocupação 2D: todas as curvas, legenda e rótulos de bandas sem colisões
+    const plotLayout = useMemo(() => {
+      if (!plotData) {
+        return {
+          legendBox: null,
+          bandApexes: [] as Array<{ id: string; px: number; pyApex: number }>,
+          smartLabels: [],
+        };
+      }
+
+      const grid = createOccupancyGrid(innerWidth, innerHeight, 4);
+
+      // 1. Rasteriza TODAS as curvas visíveis (incluindo vales mais profundos no modo sobreposto)
+      for (const curve of plotData.curves) {
+        const pts: GridPoint[] = [];
+        for (let i = 0; i < curve.xs.length; i += 1) {
+          pts.push({ x: xScale(curve.xs[i]), y: yScale(curve.ys[i] + curve.offset) });
+        }
+        grid.markPolyline(pts, 100, 4);
+
+        if (options.showBaseline) {
+          const basePts: GridPoint[] = [];
+          for (let i = 0; i < curve.xs.length; i += 1) {
+            basePts.push({
+              x: xScale(curve.xs[i]),
+              y: yScale(curve.baseYs[i] + curve.offset),
+            });
+          }
+          grid.markPolyline(basePts, 75, 2);
+        }
+      }
+
+      // 2. Posiciona legenda multi-amostra via placeFloatingBox
+      const legendOrder: LegendCorner[] = isTransmittance
+        ? ['bottom-left', 'bottom-right', 'top-right', 'top-left', 'bottom-center', 'top-center']
+        : ['top-right', 'top-left', 'bottom-right', 'bottom-left', 'top-center', 'bottom-center'];
+
+      const legendBox = showOverlayLegend
+        ? placeFloatingBox(
+            grid,
+            { width: legendBoxW, height: legendBoxH },
+            { width: innerWidth, height: innerHeight },
+            { preferredOrder: legendOrder, margin: 10 },
+          )
+        : null;
+
+      // 3. Posiciona todos os rótulos de bandas em uma única chamada a placeSmartLabels
+      const bandApexes: Array<{ id: string; px: number; pyApex: number }> = [];
+      const labelInputs: SmartLabelInput[] = [];
+
+      if (options.showBandMarkers && activeCurveItem) {
+        const { entry, offset } = activeCurveItem;
+        const maxAbs = entry.result.bands.reduce(
+          (m, b) => Math.max(m, b.absorbanceNet),
+          1e-9,
+        );
+        const bandsSorted = [...entry.result.bands].sort(
+          (a, b) => b.absorbanceNet - a.absorbanceNet,
+        );
+
+        for (const band of bandsSorted) {
+          const px = xScale(band.wavenumberCm1);
+          if (!Number.isFinite(px) || px < 8 || px > innerWidth - 8) continue;
+
+          const absVal = options.showBaseline
+            ? (entry.result.absorbancePreprocessed[band.index] ??
+                band.absorbanceTotal)
+            : band.absorbanceNet;
+          const yVal =
+            (isTransmittance ? absToTransmittancePct(absVal) : absVal) + offset;
+          const pyApex = yScale(yVal);
+          if (!Number.isFinite(pyApex) || pyApex < 4 || pyApex > innerHeight - 4) {
+            continue;
+          }
+
+          const id = `band-${band.index}`;
+          bandApexes.push({ id, px, pyApex });
+          grid.markPoint(px, pyApex, 4, 120);
+          labelInputs.push({
+            id,
+            text: `${Math.round(band.wavenumberCm1)}`,
+            anchorX: px,
+            anchorY: pyApex,
+            priority: 20 + (band.absorbanceNet / maxAbs) * 80,
+            fontSize: 9.5,
+            preferredSide: isTransmittance ? 'bottom' : 'top',
+            minOffsetPx: 14,
+            maxOffsetPx: 54,
+          });
+        }
+      }
+
+      const smartLabels = placeSmartLabels(
+        grid,
+        labelInputs,
+        { width: innerWidth, height: innerHeight },
+        { margin: 6 },
+      );
+
+      return { legendBox, bandApexes, smartLabels };
+    }, [
+      activeCurveItem,
+      innerHeight,
+      innerWidth,
+      isTransmittance,
+      legendBoxH,
+      legendBoxW,
+      options.showBandMarkers,
+      options.showBaseline,
+      plotData,
+      showOverlayLegend,
+      xScale,
+      yScale,
+    ]);
 
     return (
       <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
@@ -814,6 +870,7 @@ export const FtirPlotSvg = forwardRef<SVGSVGElement, FtirPlotSvgProps>(
                   </defs>
 
                   <rect
+                    data-export-bg="true"
                     x={0}
                     y={0}
                     width={SVG_WIDTH}
@@ -822,7 +879,8 @@ export const FtirPlotSvg = forwardRef<SVGSVGElement, FtirPlotSvgProps>(
                   />
 
                   {resolvedTitle.length > 0 && (
-                    <text
+                    <SciText
+                      text={resolvedTitle}
                       x={margin.left + innerWidth / 2}
                       y={17}
                       textAnchor="middle"
@@ -830,9 +888,7 @@ export const FtirPlotSvg = forwardRef<SVGSVGElement, FtirPlotSvgProps>(
                       fontSize={13.5}
                       fontWeight={600}
                       style={{ fontFamily: FONT_FAMILY }}
-                    >
-                      {resolvedTitle}
-                    </text>
+                    />
                   )}
 
                   <g transform={`translate(${margin.left}, ${margin.top})`}>
@@ -963,65 +1019,61 @@ export const FtirPlotSvg = forwardRef<SVGSVGElement, FtirPlotSvgProps>(
                           );
                         })}
 
-                      {/* Marcadores de bandas anticolisão */}
-                      {bandMarkers.map((mk, idx) => (
-                        <g key={`bm-${idx}`}>
-                          {isTransmittance ? (
-                            <>
-                              <line
-                                x1={mk.px}
-                                y1={mk.pyApex + 4}
-                                x2={mk.px}
-                                y2={mk.labelY - 10}
-                                stroke="#64748b"
-                                strokeWidth={0.8}
-                                strokeDasharray="2 2"
-                              />
-                              <polygon
-                                points={`${mk.px - 3},${mk.pyApex + 7} ${mk.px + 3},${mk.pyApex + 7} ${mk.px},${mk.pyApex + 2}`}
-                                fill="#0f172a"
-                              />
-                            </>
-                          ) : (
-                            <>
-                              <line
-                                x1={mk.px}
-                                y1={mk.pyApex - 4}
-                                x2={mk.px}
-                                y2={mk.labelY + 3}
-                                stroke="#64748b"
-                                strokeWidth={0.8}
-                                strokeDasharray="2 2"
-                              />
-                              <polygon
-                                points={`${mk.px - 3},${mk.pyApex - 7} ${mk.px + 3},${mk.pyApex - 7} ${mk.px},${mk.pyApex - 2}`}
-                                fill="#0f172a"
-                              />
-                            </>
-                          )}
-                          <rect
-                            x={mk.px - 17}
-                            y={mk.labelY - 9}
-                            width={34}
-                            height={12}
-                            rx={2}
-                            fill="#ffffff"
-                            fillOpacity={0.88}
-                          />
-                          <text
-                            x={mk.px}
-                            y={mk.labelY}
-                            textAnchor="middle"
+                      {/* Triângulos indicadores de banda (dentro do clip) */}
+                      {plotLayout.bandApexes.map((mk) =>
+                        isTransmittance ? (
+                          <polygon
+                            key={`ba-${mk.id}`}
+                            points={`${mk.px - 3},${mk.pyApex + 7} ${mk.px + 3},${mk.pyApex + 7} ${mk.px},${mk.pyApex + 2}`}
                             fill="#0f172a"
-                            fontSize={9.5}
-                            fontWeight={600}
-                            style={{ fontFamily: FONT_FAMILY }}
-                          >
-                            {mk.label}
-                          </text>
-                        </g>
-                      ))}
+                          />
+                        ) : (
+                          <polygon
+                            key={`ba-${mk.id}`}
+                            points={`${mk.px - 3},${mk.pyApex - 7} ${mk.px + 3},${mk.pyApex - 7} ${mk.px},${mk.pyApex - 2}`}
+                            fill="#0f172a"
+                          />
+                        ),
+                      )}
                     </g>
+
+                    {/* Camada de rótulos de bandas fora do clipPath das curvas */}
+                    {plotLayout.smartLabels.length > 0 && (
+                      <g>
+                        {plotLayout.smartLabels.map((lbl) => (
+                          <g key={`bm-${lbl.id}`}>
+                            {lbl.leaderLine && (
+                              <line
+                                x1={lbl.leaderLine.x1}
+                                y1={lbl.leaderLine.y1}
+                                x2={lbl.leaderLine.x2}
+                                y2={lbl.leaderLine.y2}
+                                stroke="#64748b"
+                                strokeWidth={0.85}
+                                strokeDasharray="2 2"
+                              />
+                            )}
+                            <LabelPill
+                              x={lbl.x}
+                              y={lbl.y}
+                              width={lbl.width}
+                              height={lbl.height}
+                              fillOpacity={0.9}
+                            />
+                            <SciText
+                              text={lbl.text}
+                              x={lbl.textX}
+                              y={lbl.textY}
+                              textAnchor="middle"
+                              fill="#0f172a"
+                              fontSize={9.5}
+                              fontWeight={600}
+                              style={{ fontFamily: FONT_FAMILY }}
+                            />
+                          </g>
+                        ))}
+                      </g>
+                    )}
 
                     {/* Moldura fechada */}
                     <rect
@@ -1105,14 +1157,16 @@ export const FtirPlotSvg = forwardRef<SVGSVGElement, FtirPlotSvgProps>(
                         );
                       })}
 
-                    {/* Legenda em modo sobreposto multi-amostra */}
-                    {showOverlayLegend && plotData && (
-                      <g transform={`translate(${legendX}, ${legendY})`}>
+                    {/* Legenda adaptativa em modo sobreposto multi-amostra */}
+                    {showOverlayLegend && plotData && plotLayout.legendBox && (
+                      <g
+                        transform={`translate(${plotLayout.legendBox.x}, ${plotLayout.legendBox.y})`}
+                      >
                         <rect
                           x={0}
                           y={0}
-                          width={legendBoxW}
-                          height={legendBoxH}
+                          width={plotLayout.legendBox.width}
+                          height={plotLayout.legendBox.height}
                           rx={4}
                           fill="#ffffff"
                           fillOpacity={0.93}
@@ -1131,16 +1185,15 @@ export const FtirPlotSvg = forwardRef<SVGSVGElement, FtirPlotSvgProps>(
                                 stroke={c.entry.color}
                                 strokeWidth={2.2}
                               />
-                              <text
+                              <SciText
+                                text={truncateText(c.entry.name, 26)}
                                 x={32}
                                 y={cy}
                                 fill="#0f172a"
                                 fontSize={legendFontSize}
                                 fontWeight={c.entry.isActive ? 600 : 400}
                                 style={{ fontFamily: FONT_FAMILY }}
-                              >
-                                {truncateText(c.entry.name, 26)}
-                              </text>
+                              />
                             </g>
                           );
                         })}

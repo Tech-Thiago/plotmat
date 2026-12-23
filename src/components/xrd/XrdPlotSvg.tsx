@@ -18,6 +18,16 @@ import {
   exportSvgFile,
   sanitizeFileNameBase,
 } from '../../core/export/index.ts';
+import {
+  createOccupancyGrid,
+  estimateLabelWidth,
+  LabelPill,
+  placeFloatingBox,
+  placeSmartLabels,
+  SciText,
+  type GridPoint,
+  type SmartLabelInput,
+} from '../../core/plot/index.ts';
 import type { XrdResult } from '../../modules/xrd/index.ts';
 import type { AxisLimits, LineWidthOption } from '../plot/types.ts';
 import { AppSelect, Switch } from '../ui/index.ts';
@@ -400,75 +410,6 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
       plotData?.curves[0] ??
       null;
 
-    // Marcadores de picos anticolisão para a amostra ativa
-    const peakMarkers = useMemo(() => {
-      if (!options.showPeakMarkers || !activeCurveItem) return [];
-      const { entry, offset } = activeCurveItem;
-      const peaksSortedByHeight = [...entry.result.peaks].sort(
-        (a, b) => b.intensityNet - a.intensityNet,
-      );
-
-      const placed: Array<{
-        px: number;
-        pyApex: number;
-        labelY: number;
-        label: string;
-        twoThetaDeg: number;
-      }> = [];
-
-      const TIER_HEIGHTS = [16, 29, 42];
-      const MIN_GAP_PX = 46;
-
-      for (const pk of peaksSortedByHeight) {
-        const px = xScale(pk.twoThetaDeg);
-        if (!Number.isFinite(px) || px < 14 || px > innerWidth - 14) {
-          continue;
-        }
-        const yVal =
-          (options.showBaseline
-            ? (entry.result.intensityTotalNormalized[pk.index] ??
-                pk.intensityTotal)
-            : pk.intensityNet) + offset;
-        const pyApex = yScale(yVal);
-        if (!Number.isFinite(pyApex)) continue;
-
-        let chosenY: number | null = null;
-        for (const dy of TIER_HEIGHTS) {
-          const candidateY = pyApex - dy;
-          if (candidateY < 11 || candidateY > innerHeight - 8) continue;
-          const overlaps = placed.some(
-            (other) =>
-              Math.abs(other.px - px) < MIN_GAP_PX &&
-              Math.abs(other.labelY - candidateY) < 12,
-          );
-          if (!overlaps) {
-            chosenY = candidateY;
-            break;
-          }
-        }
-
-        if (chosenY !== null) {
-          placed.push({
-            px,
-            pyApex,
-            labelY: chosenY,
-            label: `${formatDisplayNumber(pk.twoThetaDeg, 2)}°`,
-            twoThetaDeg: pk.twoThetaDeg,
-          });
-        }
-      }
-
-      return placed;
-    }, [
-      options.showPeakMarkers,
-      options.showBaseline,
-      activeCurveItem,
-      xScale,
-      yScale,
-      innerWidth,
-      innerHeight,
-    ]);
-
     const resolvedTitle = options.title.trim();
     const frameStroke = options.publicationMode ? '#0f172a' : '#334155';
     const frameWidth = options.publicationMode ? 1.25 : 1.05;
@@ -479,17 +420,138 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
       !isStacked && plotData !== null && plotData.curves.length >= 2;
     const legendFontSize = 11.5;
     const legendLineH = 18;
-    const maxLegendChars = plotData
-      ? plotData.curves.reduce(
-          (m, c) => Math.max(m, truncateText(c.entry.name, 26).length),
-          10,
-        )
-      : 10;
-    const legendBoxW = Math.min(
-      innerWidth - 24,
-      Math.max(150, Math.round(maxLegendChars * 6.8 + 38)),
-    );
+    const legendBoxW =
+      showOverlayLegend && plotData
+        ? Math.min(
+            innerWidth - 24,
+            Math.max(
+              150,
+              ...plotData.curves.map(
+                (c) =>
+                  estimateLabelWidth(truncateText(c.entry.name, 26), legendFontSize) +
+                  42,
+              ),
+            ),
+          )
+        : 0;
     const legendBoxH = (plotData?.curves.length ?? 0) * legendLineH + 14;
+
+    // Motor compartilhado de ocupação 2D: todas as curvas, legenda e rótulos 2θ sem colisões
+    const plotLayout = useMemo(() => {
+      if (!plotData) {
+        return {
+          legendBox: null,
+          peakApexes: [] as Array<{ id: string; px: number; pyApex: number }>,
+          smartLabels: [],
+        };
+      }
+
+      const grid = createOccupancyGrid(innerWidth, innerHeight, 4);
+
+      // 1. Rasteriza TODAS as curvas visíveis (sobreposto e empilhado) e baselines
+      for (const curve of plotData.curves) {
+        const pts: GridPoint[] = [];
+        for (let i = 0; i < curve.xs.length; i += 1) {
+          pts.push({ x: xScale(curve.xs[i]), y: yScale(curve.ys[i] + curve.offset) });
+        }
+        grid.markPolyline(pts, 100, 4);
+
+        if (options.showBaseline) {
+          const basePts: GridPoint[] = [];
+          for (let i = 0; i < curve.xs.length; i += 1) {
+            basePts.push({
+              x: xScale(curve.xs[i]),
+              y: yScale(curve.baseYs[i] + curve.offset),
+            });
+          }
+          grid.markPolyline(basePts, 75, 2);
+        }
+      }
+
+      // 2. Posiciona a legenda multi-amostra via placeFloatingBox antes dos rótulos
+      const legendBox = showOverlayLegend
+        ? placeFloatingBox(
+            grid,
+            { width: legendBoxW, height: legendBoxH },
+            { width: innerWidth, height: innerHeight },
+            {
+              preferredOrder: [
+                'top-right',
+                'top-left',
+                'bottom-right',
+                'bottom-left',
+                'top-center',
+                'bottom-center',
+              ],
+              margin: 10,
+            },
+          )
+        : null;
+
+      // 3. Posiciona todos os rótulos de pico 2θ em uma única chamada a placeSmartLabels
+      const peakApexes: Array<{ id: string; px: number; pyApex: number }> = [];
+      const labelInputs: SmartLabelInput[] = [];
+
+      if (options.showPeakMarkers && activeCurveItem) {
+        const { entry, offset } = activeCurveItem;
+        const maxNet = entry.result.peaks.reduce(
+          (m, pk) => Math.max(m, pk.intensityNet),
+          1e-9,
+        );
+        const peaksSorted = [...entry.result.peaks].sort(
+          (a, b) => b.intensityNet - a.intensityNet,
+        );
+
+        for (const pk of peaksSorted) {
+          const px = xScale(pk.twoThetaDeg);
+          if (!Number.isFinite(px) || px < 8 || px > innerWidth - 8) continue;
+          const yVal =
+            (options.showBaseline
+              ? (entry.result.intensityTotalNormalized[pk.index] ??
+                  pk.intensityTotal)
+              : pk.intensityNet) + offset;
+          const pyApex = yScale(yVal);
+          if (!Number.isFinite(pyApex) || pyApex < 4 || pyApex > innerHeight - 4) {
+            continue;
+          }
+          const id = `pk-${pk.index}`;
+          peakApexes.push({ id, px, pyApex });
+          grid.markPoint(px, pyApex, 4, 120);
+          labelInputs.push({
+            id,
+            text: `${formatDisplayNumber(pk.twoThetaDeg, 2)}°`,
+            anchorX: px,
+            anchorY: pyApex,
+            priority: 20 + (pk.intensityNet / maxNet) * 80,
+            fontSize: 9.5,
+            preferredSide: 'top',
+            minOffsetPx: 14,
+            maxOffsetPx: 54,
+          });
+        }
+      }
+
+      const smartLabels = placeSmartLabels(
+        grid,
+        labelInputs,
+        { width: innerWidth, height: innerHeight },
+        { margin: 6 },
+      );
+
+      return { legendBox, peakApexes, smartLabels };
+    }, [
+      activeCurveItem,
+      innerHeight,
+      innerWidth,
+      legendBoxH,
+      legendBoxW,
+      options.showBaseline,
+      options.showPeakMarkers,
+      plotData,
+      showOverlayLegend,
+      xScale,
+      yScale,
+    ]);
 
     return (
       <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
@@ -773,6 +835,7 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
                   </defs>
 
                   <rect
+                    data-export-bg="true"
                     x={0}
                     y={0}
                     width={SVG_WIDTH}
@@ -781,7 +844,8 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
                   />
 
                   {resolvedTitle.length > 0 && (
-                    <text
+                    <SciText
+                      text={resolvedTitle}
                       x={margin.left + innerWidth / 2}
                       y={17}
                       textAnchor="middle"
@@ -789,9 +853,7 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
                       fontSize={13.5}
                       fontWeight={600}
                       style={{ fontFamily: FONT_FAMILY }}
-                    >
-                      {resolvedTitle}
-                    </text>
+                    />
                   )}
 
                   <g transform={`translate(${margin.left}, ${margin.top})`}>
@@ -918,45 +980,53 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
                           );
                         })}
 
-                      {/* Marcadores de pico anticolisão */}
-                      {peakMarkers.map((mk, idx) => (
-                        <g key={`pm-${idx}`}>
-                          <line
-                            x1={mk.px}
-                            y1={mk.pyApex - 4}
-                            x2={mk.px}
-                            y2={mk.labelY + 3}
-                            stroke="#64748b"
-                            strokeWidth={0.8}
-                            strokeDasharray="2 2"
-                          />
-                          <polygon
-                            points={`${mk.px - 3},${mk.pyApex - 7} ${mk.px + 3},${mk.pyApex - 7} ${mk.px},${mk.pyApex - 2}`}
-                            fill="#0f172a"
-                          />
-                          <rect
-                            x={mk.px - 19}
-                            y={mk.labelY - 9}
-                            width={38}
-                            height={12}
-                            rx={2}
-                            fill="#ffffff"
-                            fillOpacity={0.88}
-                          />
-                          <text
-                            x={mk.px}
-                            y={mk.labelY}
-                            textAnchor="middle"
-                            fill="#0f172a"
-                            fontSize={9.5}
-                            fontWeight={600}
-                            style={{ fontFamily: FONT_FAMILY }}
-                          >
-                            {mk.label}
-                          </text>
-                        </g>
+                      {/* Triângulos indicadores de ápice de pico (dentro do clip) */}
+                      {plotLayout.peakApexes.map((mk) => (
+                        <polygon
+                          key={`pa-${mk.id}`}
+                          points={`${mk.px - 3},${mk.pyApex - 7} ${mk.px + 3},${mk.pyApex - 7} ${mk.px},${mk.pyApex - 2}`}
+                          fill="#0f172a"
+                        />
                       ))}
                     </g>
+
+                    {/* Camada de rótulos 2θ fora do clipPath das curvas */}
+                    {plotLayout.smartLabels.length > 0 && (
+                      <g>
+                        {plotLayout.smartLabels.map((lbl) => (
+                          <g key={`pm-${lbl.id}`}>
+                            {lbl.leaderLine && (
+                              <line
+                                x1={lbl.leaderLine.x1}
+                                y1={lbl.leaderLine.y1}
+                                x2={lbl.leaderLine.x2}
+                                y2={lbl.leaderLine.y2}
+                                stroke="#64748b"
+                                strokeWidth={0.85}
+                                strokeDasharray="2 2"
+                              />
+                            )}
+                            <LabelPill
+                              x={lbl.x}
+                              y={lbl.y}
+                              width={lbl.width}
+                              height={lbl.height}
+                              fillOpacity={0.9}
+                            />
+                            <SciText
+                              text={lbl.text}
+                              x={lbl.textX}
+                              y={lbl.textY}
+                              textAnchor="middle"
+                              fill="#0f172a"
+                              fontSize={9.5}
+                              fontWeight={600}
+                              style={{ fontFamily: FONT_FAMILY }}
+                            />
+                          </g>
+                        ))}
+                      </g>
+                    )}
 
                     {/* Moldura fechada */}
                     <rect
@@ -1040,16 +1110,16 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
                         );
                       })}
 
-                    {/* Legenda em modo sobreposto multi-amostra */}
-                    {showOverlayLegend && plotData && (
+                    {/* Legenda adaptativa em modo sobreposto multi-amostra */}
+                    {showOverlayLegend && plotData && plotLayout.legendBox && (
                       <g
-                        transform={`translate(${innerWidth - legendBoxW - 12}, 12)`}
+                        transform={`translate(${plotLayout.legendBox.x}, ${plotLayout.legendBox.y})`}
                       >
                         <rect
                           x={0}
                           y={0}
-                          width={legendBoxW}
-                          height={legendBoxH}
+                          width={plotLayout.legendBox.width}
+                          height={plotLayout.legendBox.height}
                           rx={4}
                           fill="#ffffff"
                           fillOpacity={0.93}
@@ -1068,16 +1138,15 @@ export const XrdPlotSvg = forwardRef<SVGSVGElement, XrdPlotSvgProps>(
                                 stroke={c.entry.color}
                                 strokeWidth={2.2}
                               />
-                              <text
+                              <SciText
+                                text={truncateText(c.entry.name, 26)}
                                 x={32}
                                 y={cy}
                                 fill="#0f172a"
                                 fontSize={legendFontSize}
                                 fontWeight={c.entry.isActive ? 600 : 400}
                                 style={{ fontFamily: FONT_FAMILY }}
-                              >
-                                {truncateText(c.entry.name, 26)}
-                              </text>
+                              />
                             </g>
                           );
                         })}

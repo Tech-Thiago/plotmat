@@ -15,6 +15,17 @@ import {
   sanitizeFileNameBase,
 } from '../../core/export/index.ts';
 import {
+  createOccupancyGrid,
+  estimateLabelWidth,
+  formatLogTickSci,
+  LabelPill,
+  placeFloatingBox,
+  placeSmartLabels,
+  SciText,
+  type GridPoint,
+  type SmartLabelInput,
+} from '../../core/plot/index.ts';
+import {
   getCie1931SpectralLocus,
   type LuminescenceResult,
 } from '../../modules/luminescence/index.ts';
@@ -61,7 +72,7 @@ export interface LuminescencePlotSvgProps {
 
 const SVG_WIDTH = 760;
 const SVG_HEIGHT = 440;
-const RESIDUAL_HEIGHT = 105;
+const RESIDUAL_HEIGHT = 128;
 const FONT_FAMILY = "'Inter', Arial, Helvetica, sans-serif";
 const DECONV_COLORS = [
   '#e11d48',
@@ -103,83 +114,31 @@ function fmtTick(v: number, span: number): string {
   return Math.round(v).toString();
 }
 
-interface PlacedLabel {
-  id: string;
-  anchorX: number;
-  anchorY: number;
-  x: number;
-  y: number;
-  text: string;
-  shifted: boolean;
-}
+const SUP_DIGITS: Record<string, string> = {
+  '0': '⁰',
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+  '-': '⁻',
+};
 
-function layoutNonOverlappingLabels(
-  items: ReadonlyArray<{
-    id: string;
-    anchorX: number;
-    anchorY: number;
-    text: string;
-    charWidth?: number;
-  }>,
-  bounds: { left: number; right: number; top: number; bottom: number },
-): PlacedLabel[] {
-  const sorted = [...items].sort((a, b) => a.anchorX - b.anchorX);
-  const placed: Array<PlacedLabel & { halfW: number }> = [];
-  const labelH = 13;
-
-  const overlaps = (cx: number, cy: number, halfW: number) =>
-    placed.some(
-      (p) =>
-        Math.abs(cx - p.x) < halfW + p.halfW + 4 &&
-        Math.abs(cy - p.y) < labelH,
-    );
-
-  for (const item of sorted) {
-    const halfW = Math.max(18, (item.text.length * (item.charWidth ?? 6.2)) / 2);
-    const minX = bounds.left + halfW + 4;
-    const maxX = bounds.right - halfW - 4;
-    const baseX = Math.max(minX, Math.min(maxX, item.anchorX));
-    const baseY = Math.max(bounds.top + 13, item.anchorY - 9);
-
-    let bestX = baseX;
-    let bestY = baseY;
-
-    if (overlaps(bestX, bestY, halfW)) {
-      const candidates: Array<[number, number]> = [
-        [baseX, baseY - 14],
-        [baseX, baseY - 28],
-        [Math.min(maxX, baseX + halfW * 1.15), baseY],
-        [Math.max(minX, baseX - halfW * 1.15), baseY],
-        [Math.min(maxX, baseX + halfW * 1.15), baseY - 14],
-        [Math.max(minX, baseX - halfW * 1.15), baseY - 14],
-        [baseX, baseY + 18],
-        [baseX, baseY - 42],
-      ];
-      for (const [cx, cy] of candidates) {
-        if (cy < bounds.top + 13 || cy > bounds.bottom - 6) continue;
-        if (!overlaps(cx, cy, halfW)) {
-          bestX = cx;
-          bestY = cy;
-          break;
-        }
-      }
-    }
-
-    const shifted =
-      Math.hypot(bestX - item.anchorX, bestY - (item.anchorY - 9)) > 10;
-    placed.push({
-      id: item.id,
-      anchorX: item.anchorX,
-      anchorY: item.anchorY,
-      x: bestX,
-      y: bestY,
-      text: item.text,
-      shifted,
-      halfW,
-    });
-  }
-
-  return placed;
+function formatSciPtBr(value: number, digits = 2): string {
+  if (!Number.isFinite(value)) return '—';
+  if (value === 0) return '0';
+  const exp = Math.floor(Math.log10(Math.abs(value)));
+  const mantissa = value / Math.pow(10, exp);
+  const mantStr = mantissa.toFixed(digits).replace('.', ',');
+  const expStr = String(exp)
+    .split('')
+    .map((ch) => SUP_DIGITS[ch] ?? ch)
+    .join('');
+  return `${mantStr} × 10${expStr}`;
 }
 
 function truncateLegendLabel(name: string, maxChars = 24): string {
@@ -203,6 +162,7 @@ export const LuminescencePlotSvg = forwardRef<
   const internalSvgRef = useRef<SVGSVGElement>(null);
   useImperativeHandle(ref, () => internalSvgRef.current!, []);
   const clipId = useId();
+  const resClipId = useId();
   const [dragStartX, setDragStartX] = useState<number | null>(null);
   const [dragCurrentX, setDragCurrentX] = useState<number | null>(null);
 
@@ -461,8 +421,8 @@ export const LuminescencePlotSvg = forwardRef<
     return null;
   }, [activeResult, hasDeconvResiduals, hasLifetimeResiduals]);
 
-  const resTop = SVG_HEIGHT - 8;
-  const resBottom = totalHeight - 28;
+  const resTop = SVG_HEIGHT + 10;
+  const resBottom = totalHeight - 20;
   const resScaleY = useMemo(() => {
     if (!residualData || residualData.rs.length === 0) {
       return scaleLinear().domain([-1, 1]).range([resBottom, resTop]);
@@ -475,6 +435,305 @@ export const LuminescencePlotSvg = forwardRef<
       .domain([-maxAbs * 1.15, maxAbs * 1.15])
       .range([resBottom, resTop]);
   }, [residualData, resBottom, resTop]);
+
+  const resYTicks = useMemo(() => resScaleY.ticks(3), [resScaleY]);
+
+  // Motor compartilhado de ocupação 2D: curvas, CIE 1931, equação, legenda e rótulos sem colisões
+  const plotLayout = useMemo(() => {
+    const grid = createOccupancyGrid(plotWidth, plotHeight, 4);
+
+    const toLocal = (xs: readonly number[], ys: readonly number[]): GridPoint[] => {
+      const pts: GridPoint[] = [];
+      for (let i = 0; i < xs.length; i += 1) {
+        const yv = ys[i];
+        if (!Number.isFinite(xs[i]) || !Number.isFinite(yv) || (useLogY && yv <= 0)) {
+          pts.push({ x: Number.NaN, y: Number.NaN });
+          continue;
+        }
+        pts.push({ x: xScale(xs[i]) - plotLeft, y: yScale(yv) - plotTop });
+      }
+      return pts;
+    };
+
+    // 1. Rasteriza todas as curvas e marcadores visíveis na grade
+    const spectrumSeries = series.filter(
+      (s) => s.result.mode === 'spectrum' && s.result.spectrum,
+    );
+
+    if (mode === 'spectrum') {
+      for (const s of spectrumSeries) {
+        const sp = s.result.spectrum!;
+        grid.markPolyline(toLocal(sp.wavelengthNm, sp.processedIntensity), 100, 4);
+      }
+      if (options.showDeconvolution && activeResult?.spectrum?.deconvolution) {
+        const dec = activeResult.spectrum.deconvolution;
+        grid.markPolyline(toLocal(dec.wavelengthNm, dec.fittedEnvelope), 90, 3);
+      }
+    } else if (mode === 'quenching' && activeResult?.quenching) {
+      const q = activeResult.quenching;
+      if (options.quenchingView === 'double_log' && q.doubleLogFit) {
+        const dl = q.doubleLogFit;
+        grid.markPolyline(toLocal(dl.logQ, dl.predictedLogRatio), 100, 4);
+        for (let i = 0; i < dl.logQ.length; i += 1) {
+          grid.markPoint(
+            xScale(dl.logQ[i]) - plotLeft,
+            yScale(dl.logRatio[i]) - plotTop,
+            6,
+            140,
+          );
+        }
+      } else {
+        grid.markPolyline(
+          toLocal(
+            q.points.map((p) => p.concentration),
+            q.points.map((p) => p.predictedF0OverF),
+          ),
+          100,
+          4,
+        );
+        for (const pt of q.points) {
+          grid.markPoint(
+            xScale(pt.concentration) - plotLeft,
+            yScale(pt.f0OverF) - plotTop,
+            6,
+            140,
+          );
+        }
+      }
+    } else if (mode === 'lifetime' && activeResult?.lifetime) {
+      const lt = activeResult.lifetime;
+      grid.markPolyline(toLocal(lt.time, lt.rawIntensity), 100, 4);
+      grid.markPolyline(toLocal(lt.fitTime, lt.fitCurve), 100, 3);
+    } else if (mode === 'thermoluminescence' && activeResult?.thermoluminescence) {
+      const tl = activeResult.thermoluminescence;
+      grid.markPolyline(toLocal(tl.temperatureDisplay, tl.processedIntensity), 100, 4);
+      if (options.showPeakMarkers) {
+        const toDisp = (k: number) =>
+          tl.temperatureUnit === 'C' ? k - 273.15 : k;
+        for (const pk of tl.peaks) {
+          const x1 = xScale(toDisp(pk.t1K)) - plotLeft;
+          const x2 = xScale(toDisp(pk.t2K)) - plotLeft;
+          const xm = xScale(toDisp(pk.tmK)) - plotLeft;
+          const ym = yScale(pk.intensity) - plotTop;
+          const yHalf = yScale(pk.intensity * 0.5) - plotTop;
+          grid.markPolyline(
+            [
+              { x: x1, y: yHalf },
+              { x: x2, y: yHalf },
+            ],
+            80,
+            2,
+          );
+          grid.markPoint(xm, ym, 5, 130);
+        }
+      }
+    }
+
+    // 2. Posiciona inset CIE 1931, legenda multi-curva e caixa de equação via placeFloatingBox
+    const cie =
+      mode === 'spectrum' && options.showCieInset
+        ? (activeResult?.spectrum?.cie1931 ?? null)
+        : null;
+
+    const cieBox = cie
+      ? placeFloatingBox(
+          grid,
+          { width: 116, height: 112 },
+          { width: plotWidth, height: plotHeight },
+          {
+            preferredOrder: ['top-right', 'top-left', 'bottom-right', 'bottom-left'],
+            margin: 10,
+          },
+        )
+      : null;
+
+    const legendItems =
+      mode === 'spectrum' && spectrumSeries.length >= 2
+        ? spectrumSeries.map((s) => ({
+            ...s,
+            shortName: truncateLegendLabel(s.name, 22),
+          }))
+        : [];
+
+    const legendBox =
+      legendItems.length >= 2
+        ? placeFloatingBox(
+            grid,
+            {
+              width: Math.min(
+                220,
+                Math.max(
+                  118,
+                  ...legendItems.map(
+                    (it) => estimateLabelWidth(it.shortName, 10) + 34,
+                  ),
+                ),
+              ),
+              height: 12 + legendItems.length * 16,
+            },
+            { width: plotWidth, height: plotHeight },
+            {
+              preferredOrder: [
+                'top-left',
+                'top-right',
+                'bottom-left',
+                'bottom-right',
+                'top-center',
+                'bottom-center',
+              ],
+              margin: 10,
+            },
+          )
+        : null;
+
+    let eqLine1: string | null = null;
+    let eqLine2: string | null = null;
+    if (mode === 'quenching' && activeResult?.quenching) {
+      const q = activeResult.quenching;
+      if (options.quenchingView === 'double_log' && q.doubleLogFit) {
+        eqLine1 = `log[(F_0−F)/F] = ${q.doubleLogFit.logKa.toFixed(2).replace('.', ',')} + ${q.doubleLogFit.bindingSitesN.toFixed(2).replace('.', ',')} log[Q]`;
+        eqLine2 = `R² = ${q.doubleLogFit.r2.toFixed(4).replace('.', ',')}`;
+      } else {
+        eqLine1 = `F_0/F = ${q.intercept.toFixed(3).replace('.', ',')} + ${q.ksv.toFixed(4).replace('.', ',')} [Q]`;
+        eqLine2 = `R² = ${q.r2.toFixed(4).replace('.', ',')}${
+          q.kqMolarPerS !== null
+            ? ` · k_q = ${formatSciPtBr(q.kqMolarPerS, 2)} M⁻¹s⁻¹`
+            : ''
+        }`;
+      }
+    }
+
+    const eqBox =
+      eqLine1 && eqLine2
+        ? placeFloatingBox(
+            grid,
+            {
+              width: Math.min(
+                plotWidth - 20,
+                Math.max(
+                  estimateLabelWidth(eqLine1, 11) + 18,
+                  estimateLabelWidth(eqLine2, 10) + 18,
+                  220,
+                ),
+              ),
+              height: 40,
+            },
+            { width: plotWidth, height: plotHeight },
+            {
+              preferredOrder: ['top-left', 'bottom-right', 'top-right', 'bottom-left'],
+              margin: 10,
+            },
+          )
+        : null;
+
+    // 3. Posiciona todos os rótulos de picos (spectrum e TL) em uma única chamada a placeSmartLabels
+    const labelInputs: SmartLabelInput[] = [];
+    const peakAnchors: Array<{ id: string; x: number; y: number }> = [];
+
+    if (mode === 'spectrum' && options.showPeakMarkers && activeResult?.spectrum) {
+      const peaks = activeResult.spectrum.peaks.slice(0, 8);
+      const maxInt = peaks.reduce((m, pk) => Math.max(m, pk.intensity), 1e-9);
+      for (const pk of peaks) {
+        const px = xScale(pk.wavelengthNm) - plotLeft;
+        const py = yScale(pk.intensity) - plotTop;
+        if (
+          !Number.isFinite(px) ||
+          !Number.isFinite(py) ||
+          px < 4 ||
+          px > plotWidth - 4 ||
+          py < 4 ||
+          py > plotHeight - 4
+        ) {
+          continue;
+        }
+        const id = `pk-${pk.index}`;
+        peakAnchors.push({ id, x: px + plotLeft, y: py + plotTop });
+        grid.markPoint(px, py, 4.5, 130);
+        labelInputs.push({
+          id,
+          text: pk.wavelengthNm.toFixed(1).replace('.', ','),
+          anchorX: px,
+          anchorY: py,
+          priority: 20 + (pk.intensity / maxInt) * 80,
+          fontSize: 10,
+          preferredSide: 'top',
+          minOffsetPx: 14,
+          maxOffsetPx: 54,
+        });
+      }
+    }
+
+    if (
+      mode === 'thermoluminescence' &&
+      options.showPeakMarkers &&
+      activeResult?.thermoluminescence
+    ) {
+      const tl = activeResult.thermoluminescence;
+      const toDisp = (k: number) => (tl.temperatureUnit === 'C' ? k - 273.15 : k);
+      const unitStr = tl.temperatureUnit === 'C' ? ' °C' : ' K';
+      const maxInt = tl.peaks.reduce((m, pk) => Math.max(m, pk.intensity), 1e-9);
+      for (const pk of tl.peaks) {
+        const px = xScale(toDisp(pk.tmK)) - plotLeft;
+        const py = yScale(pk.intensity) - plotTop;
+        if (
+          !Number.isFinite(px) ||
+          !Number.isFinite(py) ||
+          px < 4 ||
+          px > plotWidth - 4 ||
+          py < 4 ||
+          py > plotHeight - 4
+        ) {
+          continue;
+        }
+        const id = `tl-${pk.index}`;
+        labelInputs.push({
+          id,
+          text: `T_m ${toDisp(pk.tmK).toFixed(0)}${unitStr} (E_a ${pk.eaChenMeanEv.toFixed(2).replace('.', ',')} eV)`,
+          anchorX: px,
+          anchorY: py,
+          priority: 20 + (pk.intensity / maxInt) * 80,
+          fontSize: 10,
+          preferredSide: 'top',
+          minOffsetPx: 16,
+          maxOffsetPx: 60,
+        });
+      }
+    }
+
+    const smartLabels = placeSmartLabels(
+      grid,
+      labelInputs,
+      { width: plotWidth, height: plotHeight },
+      { margin: 8 },
+    );
+
+    return {
+      cie,
+      cieBox,
+      legendItems,
+      legendBox,
+      eqLine1,
+      eqLine2,
+      eqBox,
+      peakAnchors,
+      smartLabels,
+    };
+  }, [
+    activeResult,
+    mode,
+    options.quenchingView,
+    options.showCieInset,
+    options.showDeconvolution,
+    options.showPeakMarkers,
+    plotHeight,
+    plotLeft,
+    plotTop,
+    plotWidth,
+    series,
+    useLogY,
+    xScale,
+    yScale,
+  ]);
 
   return (
     <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
@@ -565,7 +824,7 @@ export const LuminescencePlotSvg = forwardRef<
                     : 'bg-white text-slate-600 dark:bg-[#111827] dark:text-slate-300'
                 }`}
               >
-                Log–Log (K_a, n)
+                Log–Log (K<sub>a</sub>, n)
               </button>
             </div>
           )}
@@ -613,7 +872,7 @@ export const LuminescencePlotSvg = forwardRef<
                   : 'border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300'
               }`}
             >
-              T₁ / T_m / T₂
+              T₁ / T<sub>m</sub> / T₂
             </button>
           )}
 
@@ -686,21 +945,35 @@ export const LuminescencePlotSvg = forwardRef<
               <clipPath id={clipId}>
                 <rect x={plotLeft} y={plotTop} width={plotWidth} height={plotHeight} />
               </clipPath>
+              <clipPath id={resClipId}>
+                <rect
+                  x={plotLeft}
+                  y={resTop}
+                  width={plotWidth}
+                  height={Math.max(1, resBottom - resTop)}
+                />
+              </clipPath>
             </defs>
 
-            <rect x={0} y={0} width={SVG_WIDTH} height={totalHeight} fill="#ffffff" />
+            <rect
+              data-export-bg="true"
+              x={0}
+              y={0}
+              width={SVG_WIDTH}
+              height={totalHeight}
+              fill="#ffffff"
+            />
 
             {options.title.trim() && (
-              <text
+              <SciText
+                text={options.title}
                 x={SVG_WIDTH / 2}
                 y={22}
                 textAnchor="middle"
                 fontSize={14}
                 fontWeight={600}
                 fill="#0f172a"
-              >
-                {options.title}
-              </text>
+              />
             )}
 
             {/* Grade */}
@@ -772,9 +1045,7 @@ export const LuminescencePlotSvg = forwardRef<
                     fill="#334155"
                   >
                     {useLogY
-                      ? t >= 1 && t < 1e6
-                        ? Math.round(t).toString()
-                        : t.toExponential(0).replace('.', ',')
+                      ? formatLogTickSci(t)
                       : fmtTick(t, yDomain[1] - yDomain[0])}
                   </text>
                 </g>
@@ -873,54 +1144,12 @@ export const LuminescencePlotSvg = forwardRef<
                   </g>
                 )}
 
-              {/* Marcadores de pico no modo spectrum com anticolisão */}
+              {/* Pontos de pico no modo spectrum (dentro do clip das curvas) */}
               {mode === 'spectrum' &&
                 options.showPeakMarkers &&
-                activeResult?.spectrum &&
-                (() => {
-                  const peaks = activeResult.spectrum.peaks.slice(0, 8);
-                  const placed = layoutNonOverlappingLabels(
-                    peaks.map((pk) => ({
-                      id: `pk-${pk.index}`,
-                      anchorX: xScale(pk.wavelengthNm),
-                      anchorY: yScale(pk.intensity),
-                      text: pk.wavelengthNm.toFixed(1).replace('.', ','),
-                      charWidth: 6.0,
-                    })),
-                    {
-                      left: plotLeft,
-                      right: plotRight,
-                      top: plotTop,
-                      bottom: plotBottom,
-                    },
-                  );
-                  return placed.map((lbl) => (
-                    <g key={lbl.id}>
-                      {lbl.shifted && (
-                        <line
-                          x1={lbl.anchorX}
-                          y1={lbl.anchorY - 3.5}
-                          x2={lbl.x}
-                          y2={lbl.y + 2}
-                          stroke="#94a3b8"
-                          strokeWidth={0.8}
-                          strokeDasharray="2,2"
-                        />
-                      )}
-                      <circle cx={lbl.anchorX} cy={lbl.anchorY} r={3.2} fill="#dc2626" />
-                      <text
-                        x={lbl.x}
-                        y={lbl.y}
-                        textAnchor="middle"
-                        fontSize={10}
-                        fontWeight={600}
-                        fill="#0f172a"
-                      >
-                        {lbl.text}
-                      </text>
-                    </g>
-                  ));
-                })()}
+                plotLayout.peakAnchors.map((pt) => (
+                  <circle key={pt.id} cx={pt.x} cy={pt.y} r={3.2} fill="#dc2626" />
+                ))}
 
               {/* ===== MODO QUENCHING ===== */}
               {mode === 'quenching' && activeResult?.quenching && (() => {
@@ -1010,73 +1239,29 @@ export const LuminescencePlotSvg = forwardRef<
                       strokeWidth={2.2}
                     />
                     {options.showPeakMarkers &&
-                      (() => {
-                        const placed = layoutNonOverlappingLabels(
-                          tl.peaks.map((pk) => ({
-                            id: `tl-${pk.index}`,
-                            anchorX: xScale(toDisp(pk.tmK)),
-                            anchorY: yScale(pk.intensity),
-                            text: `T_m ${toDisp(pk.tmK).toFixed(0)}${tl.temperatureUnit === 'C' ? '°C' : 'K'} (E_a ${pk.eaChenMeanEv.toFixed(2).replace('.', ',')} eV)`,
-                            charWidth: 5.8,
-                          })),
-                          {
-                            left: plotLeft,
-                            right: plotRight,
-                            top: plotTop,
-                            bottom: plotBottom,
-                          },
+                      tl.peaks.map((pk) => {
+                        const x1 = xScale(toDisp(pk.t1K));
+                        const xm = xScale(toDisp(pk.tmK));
+                        const x2 = xScale(toDisp(pk.t2K));
+                        const ym = yScale(pk.intensity);
+                        const yHalf = yScale(pk.intensity * 0.5);
+                        return (
+                          <g key={`tl-${pk.index}`}>
+                            <line
+                              x1={x1}
+                              y1={yHalf}
+                              x2={x2}
+                              y2={yHalf}
+                              stroke="#059669"
+                              strokeWidth={1.4}
+                              strokeDasharray="3,2"
+                            />
+                            <circle cx={x1} cy={yHalf} r={3} fill="#059669" />
+                            <circle cx={x2} cy={yHalf} r={3} fill="#059669" />
+                            <circle cx={xm} cy={ym} r={3.8} fill="#dc2626" />
+                          </g>
                         );
-                        const placedById = new Map(placed.map((p) => [p.id, p]));
-                        return tl.peaks.map((pk) => {
-                          const x1 = xScale(toDisp(pk.t1K));
-                          const xm = xScale(toDisp(pk.tmK));
-                          const x2 = xScale(toDisp(pk.t2K));
-                          const ym = yScale(pk.intensity);
-                          const yHalf = yScale(pk.intensity * 0.5);
-                          const lbl = placedById.get(`tl-${pk.index}`);
-                          return (
-                            <g key={`tl-${pk.index}`}>
-                              <line
-                                x1={x1}
-                                y1={yHalf}
-                                x2={x2}
-                                y2={yHalf}
-                                stroke="#059669"
-                                strokeWidth={1.4}
-                                strokeDasharray="3,2"
-                              />
-                              <circle cx={x1} cy={yHalf} r={3} fill="#059669" />
-                              <circle cx={x2} cy={yHalf} r={3} fill="#059669" />
-                              <circle cx={xm} cy={ym} r={3.8} fill="#dc2626" />
-                              {lbl && (
-                                <>
-                                  {lbl.shifted && (
-                                    <line
-                                      x1={xm}
-                                      y1={ym - 4}
-                                      x2={lbl.x}
-                                      y2={lbl.y + 2}
-                                      stroke="#94a3b8"
-                                      strokeWidth={0.8}
-                                      strokeDasharray="2,2"
-                                    />
-                                  )}
-                                  <text
-                                    x={lbl.x}
-                                    y={lbl.y}
-                                    textAnchor="middle"
-                                    fontSize={10}
-                                    fontWeight={600}
-                                    fill="#0f172a"
-                                  >
-                                    {lbl.text}
-                                  </text>
-                                </>
-                              )}
-                            </g>
-                          );
-                        });
-                      })()}
+                      })}
                   </g>
                 );
               })()}
@@ -1096,217 +1281,182 @@ export const LuminescencePlotSvg = forwardRef<
               )}
             </g>
 
-            {/* Anotação da equação Stern-Volmer */}
-            {mode === 'quenching' && activeResult?.quenching && (
-              <g transform={`translate(${plotLeft + 14}, ${plotTop + 18})`}>
+            {/* Camada de rótulos (espectro e termoluminescência) fora do clipPath */}
+            {plotLayout.smartLabels.length > 0 && (
+              <g transform={`translate(${plotLeft}, ${plotTop})`}>
+                {plotLayout.smartLabels.map((lbl) => (
+                  <g key={`lbl-${lbl.id}`}>
+                    {lbl.leaderLine && (
+                      <line
+                        x1={lbl.leaderLine.x1}
+                        y1={lbl.leaderLine.y1}
+                        x2={lbl.leaderLine.x2}
+                        y2={lbl.leaderLine.y2}
+                        stroke="#64748b"
+                        strokeWidth={0.85}
+                        strokeDasharray="2,2"
+                      />
+                    )}
+                    <LabelPill
+                      x={lbl.x}
+                      y={lbl.y}
+                      width={lbl.width}
+                      height={lbl.height}
+                      fillOpacity={0.9}
+                    />
+                    <SciText
+                      text={lbl.text}
+                      x={lbl.textX}
+                      y={lbl.textY}
+                      textAnchor="middle"
+                      fontSize={10}
+                      fontWeight={600}
+                      fill="#0f172a"
+                    />
+                  </g>
+                ))}
+              </g>
+            )}
+
+            {/* Anotação da equação Stern-Volmer posicionada adaptativamente */}
+            {plotLayout.eqBox && plotLayout.eqLine1 && plotLayout.eqLine2 && (
+              <g
+                transform={`translate(${plotLeft + plotLayout.eqBox.x}, ${plotTop + plotLayout.eqBox.y})`}
+              >
                 <rect
-                  x={-6}
-                  y={-13}
-                  width={255}
-                  height={38}
+                  x={0}
+                  y={0}
+                  width={plotLayout.eqBox.width}
+                  height={plotLayout.eqBox.height}
+                  rx={4}
+                  fill="#ffffff"
+                  fillOpacity={0.93}
+                  stroke="#cbd5e1"
+                />
+                <SciText
+                  text={plotLayout.eqLine1}
+                  x={8}
+                  y={15}
+                  fontSize={11}
+                  fontWeight={600}
+                  fill="#0f172a"
+                />
+                <SciText
+                  text={plotLayout.eqLine2}
+                  x={8}
+                  y={31}
+                  fontSize={10}
+                  fill="#475569"
+                />
+              </g>
+            )}
+
+            {/* Mini diagrama cromático CIE 1931 e legenda multi-curva posicionados via occupancyGrid */}
+            {plotLayout.cie && plotLayout.cieBox && (() => {
+              const bx = plotLeft + plotLayout.cieBox.x;
+              const by = plotTop + plotLayout.cieBox.y;
+              const boxW = plotLayout.cieBox.width;
+              const boxH = plotLayout.cieBox.height;
+              const cx = (val: number) => bx + 14 + val * 86;
+              const cy = (val: number) => by + 84 - val * 74;
+              const locusPath =
+                cieLocus
+                  .map(
+                    (pt, idx) =>
+                      `${idx === 0 ? 'M' : 'L'}${cx(pt.x).toFixed(1)},${cy(pt.y).toFixed(1)}`,
+                  )
+                  .join('') + 'Z';
+              return (
+                <g>
+                  <rect
+                    x={bx}
+                    y={by}
+                    width={boxW}
+                    height={boxH}
+                    rx={5}
+                    fill="#ffffff"
+                    fillOpacity={0.94}
+                    stroke="#cbd5e1"
+                  />
+                  <path
+                    d={locusPath}
+                    fill="#f8fafc"
+                    stroke="#64748b"
+                    strokeWidth={1}
+                  />
+                  <circle cx={cx(1 / 3)} cy={cy(1 / 3)} r={2} fill="#94a3b8" />
+                  <circle
+                    cx={cx(plotLayout.cie.x)}
+                    cy={cy(plotLayout.cie.y)}
+                    r={4.2}
+                    fill={plotLayout.cie.hexColor}
+                    stroke="#0f172a"
+                    strokeWidth={1.1}
+                  />
+                  <rect
+                    x={bx + 8}
+                    y={by + 91}
+                    width={12}
+                    height={12}
+                    rx={2}
+                    fill={plotLayout.cie.hexColor}
+                    stroke="#334155"
+                    strokeWidth={0.8}
+                  />
+                  <text
+                    x={bx + 25}
+                    y={by + 101}
+                    fontSize={9.5}
+                    fontWeight={600}
+                    fill="#0f172a"
+                  >
+                    ({plotLayout.cie.x.toFixed(3)}, {plotLayout.cie.y.toFixed(3)})
+                  </text>
+                </g>
+              );
+            })()}
+
+            {plotLayout.legendBox && plotLayout.legendItems.length >= 2 && (
+              <g
+                transform={`translate(${plotLeft + plotLayout.legendBox.x}, ${plotTop + plotLayout.legendBox.y})`}
+              >
+                <rect
+                  x={0}
+                  y={0}
+                  width={plotLayout.legendBox.width}
+                  height={plotLayout.legendBox.height}
                   rx={4}
                   fill="#ffffff"
                   fillOpacity={0.92}
                   stroke="#cbd5e1"
                 />
-                {options.quenchingView === 'double_log' &&
-                activeResult.quenching.doubleLogFit ? (
-                  <>
-                    <text x={0} y={0} fontSize={11} fontWeight={600} fill="#0f172a">
-                      log[(F₀−F)/F] ={' '}
-                      {activeResult.quenching.doubleLogFit.logKa.toFixed(2).replace('.', ',')} +{' '}
-                      {activeResult.quenching.doubleLogFit.bindingSitesN
-                        .toFixed(2)
-                        .replace('.', ',')}{' '}
-                      log[Q]
-                    </text>
-                    <text x={0} y={16} fontSize={10} fill="#475569">
-                      R² = {activeResult.quenching.doubleLogFit.r2.toFixed(4).replace('.', ',')}
-                    </text>
-                  </>
-                ) : (
-                  <>
-                    <text x={0} y={0} fontSize={11} fontWeight={600} fill="#0f172a">
-                      F₀/F = {activeResult.quenching.intercept.toFixed(3).replace('.', ',')} +{' '}
-                      {activeResult.quenching.ksv.toFixed(4).replace('.', ',')} [Q]
-                    </text>
-                    <text x={0} y={16} fontSize={10} fill="#475569">
-                      R² = {activeResult.quenching.r2.toFixed(4).replace('.', ',')}
-                      {activeResult.quenching.kqMolarPerS !== null
-                        ? ` · k_q = ${activeResult.quenching.kqMolarPerS.toExponential(2)} M⁻¹s⁻¹`
-                        : ''}
-                    </text>
-                  </>
-                )}
+                {plotLayout.legendItems.map((item, idx) => {
+                  const rowY = 14 + idx * 16;
+                  return (
+                    <g key={`leg-${item.id}`}>
+                      <line
+                        x1={8}
+                        y1={rowY - 3}
+                        x2={24}
+                        y2={rowY - 3}
+                        stroke={item.color}
+                        strokeWidth={item.isActive ? 2.4 : 1.6}
+                      />
+                      <SciText
+                        text={item.shortName}
+                        x={29}
+                        y={rowY}
+                        fontSize={10}
+                        fontWeight={item.isActive ? 600 : 400}
+                        fill="#0f172a"
+                      />
+                    </g>
+                  );
+                })}
               </g>
             )}
 
-            {/* Mini diagrama cromático CIE 1931 com posicionamento inteligente e legenda multi-curva */}
-            {mode === 'spectrum' &&
-              (() => {
-                const spectrumSeries = series.filter(
-                  (s) => s.result.mode === 'spectrum' && s.result.spectrum,
-                );
-                const cie =
-                  options.showCieInset ? activeResult?.spectrum?.cie1931 ?? null : null;
-
-                // Detecta picos ou sinal intenso na região vermelha (λ > 600 nm no terço direito)
-                const rightThirdX =
-                  xDomain[0] + (xDomain[1] - xDomain[0]) * (2 / 3);
-                const ySpan = Math.max(1e-12, yDomain[1] - yDomain[0]);
-                const hasRedRightPeak = Boolean(
-                  activeResult?.spectrum?.peaks.some(
-                    (pk) =>
-                      pk.wavelengthNm > 600 &&
-                      pk.wavelengthNm >= rightThirdX &&
-                      (pk.intensity - yDomain[0]) / ySpan >= 0.35,
-                  ) ||
-                    activeResult?.spectrum?.wavelengthNm.some(
-                      (wl, idx) =>
-                        wl > 600 &&
-                        wl >= rightThirdX &&
-                        ((activeResult.spectrum!.processedIntensity[idx] -
-                          yDomain[0]) /
-                          ySpan) >=
-                          0.45,
-                    ),
-                );
-
-                const cieOnLeft = Boolean(cie && hasRedRightPeak);
-
-                const boxW = 116;
-                const boxH = 112;
-                const bx = cieOnLeft ? plotLeft + 10 : plotRight - boxW - 10;
-                const by = plotTop + 10;
-                const cx = (val: number) => bx + 14 + val * 86;
-                const cy = (val: number) => by + 84 - val * 74;
-                const locusPath = cie
-                  ? cieLocus
-                      .map(
-                        (pt, idx) =>
-                          `${idx === 0 ? 'M' : 'L'}${cx(pt.x).toFixed(1)},${cy(pt.y).toFixed(1)}`,
-                      )
-                      .join('') + 'Z'
-                  : '';
-
-                const showLegend = spectrumSeries.length >= 2;
-                const legendItems = showLegend
-                  ? spectrumSeries.map((s) => ({
-                      ...s,
-                      shortName: truncateLegendLabel(s.name, 22),
-                    }))
-                  : [];
-                const maxNameLen = legendItems.reduce(
-                  (m, item) => Math.max(m, item.shortName.length),
-                  8,
-                );
-                const legendW = Math.min(210, Math.max(110, 32 + maxNameLen * 6.0));
-                const legendH = 12 + legendItems.length * 16;
-                const legendOnLeft = Boolean(cie && !cieOnLeft);
-                const lx = legendOnLeft
-                  ? plotLeft + 10
-                  : plotRight - legendW - 10;
-                const ly = plotTop + 10;
-
-                return (
-                  <>
-                    {cie && (
-                      <g>
-                        <rect
-                          x={bx}
-                          y={by}
-                          width={boxW}
-                          height={boxH}
-                          rx={5}
-                          fill="#ffffff"
-                          fillOpacity={0.94}
-                          stroke="#cbd5e1"
-                        />
-                        <path
-                          d={locusPath}
-                          fill="#f8fafc"
-                          stroke="#64748b"
-                          strokeWidth={1}
-                        />
-                        <circle
-                          cx={cx(1 / 3)}
-                          cy={cy(1 / 3)}
-                          r={2}
-                          fill="#94a3b8"
-                        />
-                        <circle
-                          cx={cx(cie.x)}
-                          cy={cy(cie.y)}
-                          r={4.2}
-                          fill={cie.hexColor}
-                          stroke="#0f172a"
-                          strokeWidth={1.1}
-                        />
-                        <rect
-                          x={bx + 8}
-                          y={by + 91}
-                          width={12}
-                          height={12}
-                          rx={2}
-                          fill={cie.hexColor}
-                          stroke="#334155"
-                          strokeWidth={0.8}
-                        />
-                        <text
-                          x={bx + 25}
-                          y={by + 101}
-                          fontSize={9.5}
-                          fontWeight={600}
-                          fill="#0f172a"
-                        >
-                          ({cie.x.toFixed(3)}, {cie.y.toFixed(3)})
-                        </text>
-                      </g>
-                    )}
-
-                    {showLegend && (
-                      <g>
-                        <rect
-                          x={lx}
-                          y={ly}
-                          width={legendW}
-                          height={legendH}
-                          rx={4}
-                          fill="#ffffff"
-                          fillOpacity={0.92}
-                          stroke="#cbd5e1"
-                        />
-                        {legendItems.map((item, idx) => {
-                          const rowY = ly + 14 + idx * 16;
-                          return (
-                            <g key={`leg-${item.id}`}>
-                              <line
-                                x1={lx + 8}
-                                y1={rowY - 3}
-                                x2={lx + 24}
-                                y2={rowY - 3}
-                                stroke={item.color}
-                                strokeWidth={item.isActive ? 2.4 : 1.6}
-                              />
-                              <text
-                                x={lx + 29}
-                                y={rowY}
-                                fontSize={10}
-                                fontWeight={item.isActive ? 600 : 400}
-                                fill="#0f172a"
-                              >
-                                {item.shortName}
-                              </text>
-                            </g>
-                          );
-                        })}
-                      </g>
-                    )}
-                  </>
-                );
-              })()}
-
-            {/* Subgráfico de resíduos */}
+            {/* Subgráfico de resíduos com clipPath próprio, ticks limpos e respiro >= 24 px */}
             {showResidualsSubplot && residualData && (
               <g>
                 <rect
@@ -1318,20 +1468,46 @@ export const LuminescencePlotSvg = forwardRef<
                   stroke="#0f172a"
                   strokeWidth={1}
                 />
-                <line
-                  x1={plotLeft}
-                  y1={resScaleY(0)}
-                  x2={plotRight}
-                  y2={resScaleY(0)}
-                  stroke="#94a3b8"
-                  strokeDasharray="3,2"
-                />
-                <path
-                  d={buildPath(residualData.xs, residualData.rs, xScale, resScaleY)}
-                  fill="none"
-                  stroke="#0f766e"
-                  strokeWidth={1.3}
-                />
+                {resYTicks.map((t) => {
+                  const py = resScaleY(t);
+                  const resSpan = resScaleY.domain()[1] - resScaleY.domain()[0];
+                  return (
+                    <g key={`ryt-${t}`}>
+                      <line
+                        x1={plotLeft - 4}
+                        y1={py}
+                        x2={plotLeft}
+                        y2={py}
+                        stroke="#0f172a"
+                      />
+                      <text
+                        x={plotLeft - 7}
+                        y={py + 3}
+                        textAnchor="end"
+                        fontSize={9.5}
+                        fill="#475569"
+                      >
+                        {fmtTick(t, resSpan)}
+                      </text>
+                    </g>
+                  );
+                })}
+                <g clipPath={`url(#${resClipId})`}>
+                  <line
+                    x1={plotLeft}
+                    y1={resScaleY(0)}
+                    x2={plotRight}
+                    y2={resScaleY(0)}
+                    stroke="#94a3b8"
+                    strokeDasharray="3,2"
+                  />
+                  <path
+                    d={buildPath(residualData.xs, residualData.rs, xScale, resScaleY)}
+                    fill="none"
+                    stroke="#0f766e"
+                    strokeWidth={1.3}
+                  />
+                </g>
                 <text
                   x={18}
                   y={(resTop + resBottom) / 2}

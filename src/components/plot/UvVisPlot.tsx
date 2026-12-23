@@ -19,6 +19,14 @@ import {
   sanitizeFileNameBase,
   type ExportDpi,
 } from '../../core/export/index.ts';
+import {
+  createOccupancyGrid,
+  estimateLabelWidth,
+  placeFloatingBox,
+  SciText,
+  type GridPoint,
+  type LegendCorner,
+} from '../../core/plot/index.ts';
 import type { UvVisComputeResult } from '../../modules/uvvis/index.ts';
 import { AppSelect, Switch } from '../ui/index.ts';
 import { DecimalInput } from '../upload/DecimalInput.tsx';
@@ -26,7 +34,6 @@ import { formatDisplayNumber } from '../upload/localeNumber.ts';
 import {
   DEFAULT_PUBLICATION_PLOT_CONFIG,
   type AxisLimits,
-  type CornerPosition,
   type LegendPosition,
   type LineWidthOption,
 } from './types.ts';
@@ -127,22 +134,6 @@ function formatTickValue(value: number, span: number): string {
   if (span < 2) return value.toFixed(2).replace('.', ',');
   if (span < 20) return value.toFixed(1).replace('.', ',');
   return Math.round(value).toString();
-}
-
-function resolveCornerCoords(
-  position: CornerPosition,
-  boxW: number,
-  boxH: number,
-  innerWidth: number,
-  innerHeight: number,
-  pad = 12,
-): { x: number; y: number } {
-  const isRight = position === 'bottom-right' || position === 'top-right';
-  const isBottom = position === 'bottom-right' || position === 'bottom-left';
-  return {
-    x: isRight ? innerWidth - boxW - pad : pad,
-    y: isBottom ? innerHeight - boxH - pad : pad,
-  };
 }
 
 function truncateText(text: string, maxChars: number): string {
@@ -404,7 +395,7 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
       }
 
       const legendText = tauc
-        ? `${truncateText(entry.name, 18)} · Eg = ${formatDisplayNumber(tauc.bandGapEv, 2)} ± ${formatDisplayNumber(tauc.bandGapUncertaintyEv, 2)} eV`
+        ? `${truncateText(entry.name, 18)} · E_g = ${formatDisplayNumber(tauc.bandGapEv, 2)} ± ${formatDisplayNumber(tauc.bandGapUncertaintyEv, 2)} eV`
         : `${truncateText(entry.name, 22)} · Tauc n/d`;
 
       return {
@@ -496,40 +487,26 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
 
     const boxW = Math.round(innerWidth * 0.37);
     const boxH = Math.round(innerHeight * 0.42);
-    const preferredCorners: CornerPosition[] = [
-      'top-right',
-      'bottom-right',
-      'top-left',
-      'bottom-left',
-    ];
-    const corner =
-      preferredCorners.find((c) => c !== config.legendPosition) ?? 'bottom-right';
-    const coords = resolveCornerCoords(
-      corner,
-      boxW,
-      boxH,
-      innerWidth,
-      innerHeight,
-      12,
-    );
-
-    const padLeft = 36;
+    const padLeft = 40;
     const padRight = 10;
-    const padTop = 22;
-    const padBottom = 26;
+    const padTop = 20;
+    const padBottom = 22;
     const plotW = Math.max(40, boxW - padLeft - padRight);
     const plotH = Math.max(40, boxH - padTop - padBottom);
 
-    const insetXScale = scaleLinear()
-      .domain([Math.max(0, xMinRaw - xSpanRaw * 0.05), xMaxRaw + xSpanRaw * 0.05])
-      .range([0, plotW]);
-    const insetYScale = scaleLinear()
-      .domain([Math.min(0, yMinRaw) - ySpanRaw * 0.04, yMaxRaw + ySpanRaw * 0.1])
-      .range([plotH, 0]);
+    const insetXDomain: [number, number] = [
+      Math.max(0, xMinRaw - xSpanRaw * 0.05),
+      xMaxRaw + xSpanRaw * 0.05,
+    ];
+    const insetYDomain: [number, number] = [
+      Math.min(0, yMinRaw) - ySpanRaw * 0.04,
+      yMaxRaw + ySpanRaw * 0.1,
+    ];
+
+    const insetXScale = scaleLinear().domain(insetXDomain).range([0, plotW]);
+    const insetYScale = scaleLinear().domain(insetYDomain).range([plotH, 0]);
 
     return {
-      boxX: coords.x,
-      boxY: coords.y,
       boxW,
       boxH,
       padLeft,
@@ -538,6 +515,8 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
       plotH,
       insetXScale,
       insetYScale,
+      insetXSpan: insetXDomain[1] - insetXDomain[0],
+      insetYSpan: insetYDomain[1] - insetYDomain[0],
       xTicks: insetXScale.ticks(4),
       yTicks: insetYScale.ticks(3),
       curves,
@@ -545,14 +524,13 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
   }, [
     viewMode,
     config.showTaucInset,
-    config.legendPosition,
     hasAnyTauc,
     series,
     innerWidth,
     innerHeight,
   ]);
 
-  const finalDomains = useMemo(() => {
+  const baseDomains = useMemo(() => {
     if (!plotData) {
       return {
         xDomain: [0, 1] as [number, number],
@@ -577,40 +555,233 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
     };
   }, [plotData, config.axisLimits]);
 
-  const xScale = scaleLinear()
-    .domain(finalDomains.xDomain)
-    .range([0, innerWidth]);
-  const yScale = scaleLinear()
-    .domain(finalDomains.yDomain)
-    .range([innerHeight, 0]);
+  const xScale = useMemo(
+    () => scaleLinear().domain(baseDomains.xDomain).range([0, innerWidth]),
+    [baseDomains.xDomain, innerWidth],
+  );
+
+  const legendItems = plotData?.curves ?? [];
+  const legendFontSize = 11.5;
+  const legendLineHeight = 19;
+  const legendCompactSubLineH = 15;
+  const maxSingleLineLegendW = innerWidth * 0.4;
+
+  // Quebra entradas muito largas em 2 linhas compactas (nome + métrica) para evitar invasão de picos
+  const formattedLegendItems = useMemo(() => {
+    const rawMaxW = legendItems.reduce(
+      (m, item) => Math.max(m, estimateLabelWidth(item.legendText, legendFontSize) + 44),
+      0,
+    );
+    const shouldCompact = rawMaxW > maxSingleLineLegendW;
+
+    return legendItems.map((item) => {
+      if (shouldCompact && item.legendText.includes(' · ')) {
+        const [namePart, metricPart] = item.legendText.split(' · ', 2);
+        return {
+          ...item,
+          lines: [truncateText(namePart, 18), metricPart] as readonly string[],
+        };
+      }
+      return {
+        ...item,
+        lines: [item.legendText] as readonly string[],
+      };
+    });
+  }, [legendFontSize, legendItems, maxSingleLineLegendW]);
+
+  const legendBoxW =
+    formattedLegendItems.length > 0
+      ? Math.min(
+          innerWidth - 24,
+          Math.max(
+            156,
+            ...formattedLegendItems.flatMap((item) =>
+              item.lines.map(
+                (line, lineIdx) =>
+                  estimateLabelWidth(
+                    line,
+                    lineIdx === 0 ? legendFontSize : legendFontSize - 0.8,
+                  ) + 44,
+              ),
+            ),
+          ),
+        )
+      : 0;
+  const legendBoxH =
+    formattedLegendItems.reduce(
+      (sum, item) =>
+        sum +
+        legendLineHeight +
+        (item.lines.length > 1 ? legendCompactSubLineH : 0),
+      0,
+    ) + 14;
+
+  // Motor compartilhado de ocupação 2D com headroom automático quando todos os cantos colidem
+  const { finalDomains, yScale, legendBox, insetBox } = useMemo(() => {
+    const makeYScale = (yDom: [number, number]) =>
+      scaleLinear().domain(yDom).range([innerHeight, 0]);
+
+    if (!plotData) {
+      return {
+        finalDomains: baseDomains,
+        yScale: makeYScale(baseDomains.yDomain),
+        legendBox: null,
+        insetBox: null,
+      };
+    }
+
+    const runLayout = (currentYScale: (v: number) => number) => {
+      const grid = createOccupancyGrid(innerWidth, innerHeight, 4);
+
+      // 1. Rasteriza todas as curvas visíveis e retas extrapoladas/baselines na grade
+      if (plotData.mode === 'spectrum') {
+        for (const curve of plotData.curves) {
+          const pts: GridPoint[] = [];
+          for (let i = 0; i < curve.xs.length; i += 1) {
+            pts.push({ x: xScale(curve.xs[i]), y: currentYScale(curve.ys[i]) });
+          }
+          grid.markPolyline(pts, 100, 4);
+          if (
+            curve.peakX !== null &&
+            curve.peakY !== null &&
+            Number.isFinite(curve.peakX) &&
+            Number.isFinite(curve.peakY)
+          ) {
+            grid.markPoint(xScale(curve.peakX), currentYScale(curve.peakY), 6, 140);
+          }
+        }
+      } else {
+        for (const curve of plotData.curves) {
+          const pts: GridPoint[] = [];
+          for (let i = 0; i < curve.xs.length; i += 1) {
+            pts.push({ x: xScale(curve.xs[i]), y: currentYScale(curve.ys[i]) });
+          }
+          grid.markPolyline(pts, 100, 4);
+          if (curve.tauc) {
+            if (
+              curve.tauc.baselineMode === 'makula' &&
+              curve.tauc.baselineLine &&
+              curve.tauc.baselineLine.length === 2
+            ) {
+              grid.markPolyline(
+                [
+                  {
+                    x: xScale(curve.tauc.baselineLine[0].x),
+                    y: currentYScale(curve.tauc.baselineLine[0].y),
+                  },
+                  {
+                    x: xScale(curve.tauc.baselineLine[1].x),
+                    y: currentYScale(curve.tauc.baselineLine[1].y),
+                  },
+                ],
+                85,
+                3,
+              );
+            }
+            if (curve.tauc.extrapolationLine.length === 2) {
+              grid.markPolyline(
+                [
+                  {
+                    x: xScale(curve.tauc.extrapolationLine[0].x),
+                    y: currentYScale(curve.tauc.extrapolationLine[0].y),
+                  },
+                  {
+                    x: xScale(curve.tauc.extrapolationLine[1].x),
+                    y: currentYScale(curve.tauc.extrapolationLine[1].y),
+                  },
+                ],
+                95,
+                3,
+              );
+              grid.markPoint(
+                xScale(curve.tauc.bandGapEv),
+                currentYScale(curve.tauc.intersectionY),
+                6,
+                140,
+              );
+            }
+          }
+        }
+      }
+
+      // 2. Posiciona o Inset Tauc primeiro (quando ativo) e marca na grade
+      const placedInset = taucInsetData
+        ? placeFloatingBox(
+            grid,
+            { width: taucInsetData.boxW, height: taucInsetData.boxH },
+            { width: innerWidth, height: innerHeight },
+            {
+              preferredOrder: [
+                'top-right',
+                'bottom-right',
+                'top-left',
+                'bottom-left',
+              ],
+              margin: 10,
+            },
+          )
+        : null;
+
+      // 3. Posiciona a legenda adaptativamente evitando curvas, retas Tauc e inset
+      let placedLegend = null;
+      if (config.legendPosition !== 'hidden' && formattedLegendItems.length > 0) {
+        const defaultOrder: LegendCorner[] =
+          plotData.mode === 'tauc'
+            ? ['top-left', 'top-right', 'bottom-right', 'bottom-left', 'top-center', 'bottom-center']
+            : ['top-right', 'top-left', 'bottom-right', 'bottom-left', 'top-center', 'bottom-center'];
+        const preferredOrder: LegendCorner[] = [
+          config.legendPosition as LegendCorner,
+          ...defaultOrder.filter((c) => c !== config.legendPosition),
+        ];
+        placedLegend = placeFloatingBox(
+          grid,
+          { width: legendBoxW, height: legendBoxH },
+          { width: innerWidth, height: innerHeight },
+          { preferredOrder, margin: 10 },
+        );
+      }
+
+      return { placedLegend, placedInset };
+    };
+
+    let resolvedYDomain: [number, number] = baseDomains.yDomain;
+    let resolvedYScale = makeYScale(resolvedYDomain);
+    let { placedLegend, placedInset } = runLayout(resolvedYScale);
+
+    // Expande o topo do domínio Y em +16% (até 2 passadas) se não houver yMax manual e a legenda ainda colidir
+    if (config.axisLimits.yMax === null) {
+      for (let pass = 0; pass < 2 && placedLegend?.needsHeadroom; pass += 1) {
+        const span = Math.max(1e-9, resolvedYDomain[1] - resolvedYDomain[0]);
+        resolvedYDomain = [resolvedYDomain[0], resolvedYDomain[0] + span * 1.16];
+        resolvedYScale = makeYScale(resolvedYDomain);
+        ({ placedLegend, placedInset } = runLayout(resolvedYScale));
+      }
+    }
+
+    return {
+      finalDomains: { xDomain: baseDomains.xDomain, yDomain: resolvedYDomain },
+      yScale: resolvedYScale,
+      legendBox: placedLegend,
+      insetBox: placedInset,
+    };
+  }, [
+    baseDomains,
+    config.axisLimits.yMax,
+    config.legendPosition,
+    formattedLegendItems.length,
+    innerHeight,
+    innerWidth,
+    legendBoxH,
+    legendBoxW,
+    plotData,
+    taucInsetData,
+    xScale,
+  ]);
 
   const xTicks = xScale.ticks(7);
   const yTicks = yScale.ticks(6);
   const xSpan = finalDomains.xDomain[1] - finalDomains.xDomain[0];
   const ySpan = finalDomains.yDomain[1] - finalDomains.yDomain[0];
-
-  const legendItems = plotData?.curves ?? [];
-  const legendFontSize = 12;
-  const legendLineHeight = 19;
-  const maxLegendChars = legendItems.reduce(
-    (max, item) => Math.max(max, item.legendText.length),
-    12,
-  );
-  const legendBoxW = Math.min(
-    innerWidth - 24,
-    Math.max(190, Math.round(maxLegendChars * 6.8 + 46)),
-  );
-  const legendBoxH = legendItems.length * legendLineHeight + 16;
-  const legendCoords =
-    config.legendPosition !== 'hidden' && legendItems.length > 0
-      ? resolveCornerCoords(
-          config.legendPosition,
-          legendBoxW,
-          legendBoxH,
-          innerWidth,
-          innerHeight,
-        )
-      : null;
 
   const resolvedTitle = config.title.trim();
 
@@ -969,16 +1140,15 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
                 />
 
                 {resolvedTitle.length > 0 && (
-                  <text
+                  <SciText
+                    text={resolvedTitle}
                     x={margin.left}
                     y={20}
                     fill="#0f172a"
                     fontSize={14}
                     fontWeight={600}
                     style={{ fontFamily: FONT_FAMILY }}
-                  >
-                    {resolvedTitle}
-                  </text>
+                  />
                 )}
 
                 <g
@@ -1273,9 +1443,9 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
                   </text>
 
                   {/* Inset do Tauc Plot dentro do espectro UV-Vis */}
-                  {taucInsetData && (
+                  {taucInsetData && insetBox && (
                     <g
-                      transform={`translate(${taucInsetData.boxX}, ${taucInsetData.boxY})`}
+                      transform={`translate(${insetBox.x}, ${insetBox.y})`}
                     >
                       <rect
                         x={0}
@@ -1290,9 +1460,9 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
                       />
                       <text
                         x={taucInsetData.padLeft}
-                        y={15}
+                        y={14}
                         fill="#0f172a"
-                        fontSize={12}
+                        fontSize={10.5}
                         fontWeight={600}
                         style={{ fontFamily: FONT_FAMILY }}
                       >
@@ -1408,16 +1578,16 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
                               />
                               <text
                                 x={px}
-                                y={taucInsetData.plotH + 14}
+                                y={taucInsetData.plotH + 12}
                                 textAnchor="middle"
                                 fill="#334155"
-                                fontSize={12}
+                                fontSize={9.5}
                                 style={{
                                   fontFamily: FONT_FAMILY,
                                   fontVariantNumeric: 'tabular-nums',
                                 }}
                               >
-                                {formatTickValue(t, 2)}
+                                {formatTickValue(t, taucInsetData.insetXSpan)}
                               </text>
                             </g>
                           );
@@ -1436,16 +1606,16 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
                               />
                               <text
                                 x={-4}
-                                y={py + 4}
+                                y={py + 3.2}
                                 textAnchor="end"
                                 fill="#334155"
-                                fontSize={12}
+                                fontSize={9.5}
                                 style={{
                                   fontFamily: FONT_FAMILY,
                                   fontVariantNumeric: 'tabular-nums',
                                 }}
                               >
-                                {formatTickValue(t, 5)}
+                                {formatTickValue(t, taucInsetData.insetYSpan)}
                               </text>
                             </g>
                           );
@@ -1454,56 +1624,75 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
                     </g>
                   )}
 
-                  {/* Legenda limpa no canto selecionado */}
-                  {legendCoords && (
+                  {/* Legenda adaptativa fora do clipPath das curvas */}
+                  {legendBox && (
                     <g
-                      transform={`translate(${legendCoords.x}, ${legendCoords.y})`}
+                      transform={`translate(${legendBox.x}, ${legendBox.y})`}
                     >
                       <rect
                         x={0}
                         y={0}
-                        width={legendBoxW}
-                        height={legendBoxH}
+                        width={legendBox.width}
+                        height={legendBox.height}
                         rx={4}
                         fill="#ffffff"
                         fillOpacity={0.94}
                         stroke="#cbd5e1"
                         strokeWidth={1}
                       />
-                      {legendItems.map((item, idx) => {
-                        const rowY = 16 + idx * legendLineHeight;
-                        return (
-                          <g key={`leg-${item.entry.id}`}>
-                            <line
-                              x1={10}
-                              y1={rowY - 4}
-                              x2={26}
-                              y2={rowY - 4}
-                              stroke={item.entry.color}
-                              strokeWidth={item.entry.isActive ? 2.5 : 2}
-                            />
-                            <circle
-                              cx={18}
-                              cy={rowY - 4}
-                              r={2.8}
-                              fill={item.entry.color}
-                            />
-                            <text
-                              x={34}
-                              y={rowY}
-                              fill="#0f172a"
-                              fontSize={legendFontSize}
-                              fontWeight={item.entry.isActive ? 600 : 400}
-                              style={{
-                                fontFamily: FONT_FAMILY,
-                                fontVariantNumeric: 'tabular-nums',
-                              }}
-                            >
-                              {item.legendText}
-                            </text>
-                          </g>
-                        );
-                      })}
+                      {(() => {
+                        let cursorY = 16;
+                        return formattedLegendItems.map((item) => {
+                          const rowY = cursorY;
+                          cursorY +=
+                            legendLineHeight +
+                            (item.lines.length > 1 ? legendCompactSubLineH : 0);
+                          return (
+                            <g key={`leg-${item.entry.id}`}>
+                              <line
+                                x1={10}
+                                y1={rowY - 4}
+                                x2={26}
+                                y2={rowY - 4}
+                                stroke={item.entry.color}
+                                strokeWidth={item.entry.isActive ? 2.5 : 2}
+                              />
+                              <circle
+                                cx={18}
+                                cy={rowY - 4}
+                                r={2.8}
+                                fill={item.entry.color}
+                              />
+                              <SciText
+                                text={item.lines[0]}
+                                x={34}
+                                y={rowY}
+                                fill="#0f172a"
+                                fontSize={legendFontSize}
+                                fontWeight={item.entry.isActive ? 600 : 400}
+                                style={{
+                                  fontFamily: FONT_FAMILY,
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
+                              />
+                              {item.lines.length > 1 && (
+                                <SciText
+                                  text={item.lines[1]}
+                                  x={34}
+                                  y={rowY + legendCompactSubLineH}
+                                  fill="#475569"
+                                  fontSize={legendFontSize - 0.8}
+                                  fontWeight={500}
+                                  style={{
+                                    fontFamily: FONT_FAMILY,
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                />
+                              )}
+                            </g>
+                          );
+                        });
+                      })()}
                     </g>
                   )}
                 </g>
@@ -1514,9 +1703,15 @@ export const UvVisPlot = forwardRef<SVGSVGElement, UvVisPlotProps>(
                 Prévia fiel à exportação ({EXPORT_WIDTH_MM}×{EXPORT_HEIGHT_MM} mm)
               </span>
               <span>
-                {viewMode === 'tauc'
-                  ? 'Trecho sombreado indica a região linear ajustada; reta tracejada extrapola para y = 0 em Eg.'
-                  : 'Marcadores indicam o pico principal λ_max de cada espectro visível.'}
+                {viewMode === 'tauc' ? (
+                  <>
+                    Trecho sombreado indica a região linear ajustada; reta tracejada extrapola para y = 0 em E<sub>g</sub>.
+                  </>
+                ) : (
+                  <>
+                    Marcadores indicam o pico principal λ<sub>max</sub> de cada espectro visível.
+                  </>
+                )}
               </span>
             </div>
           </>

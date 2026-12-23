@@ -18,6 +18,17 @@ import {
   exportSvgFile,
   sanitizeFileNameBase,
 } from '../../core/export/index.ts';
+import {
+  createOccupancyGrid,
+  estimateLabelWidth,
+  LabelPill,
+  placeFloatingBox,
+  placeSmartLabels,
+  SciText,
+  type GridPoint,
+  type LegendCorner,
+  type SmartLabelInput,
+} from '../../core/plot/index.ts';
 import type { ThermalMode, ThermalResult } from '../../modules/thermal/index.ts';
 import type { AxisLimits, LineWidthOption } from '../plot/types.ts';
 import { AppSelect, Switch } from '../ui/index.ts';
@@ -481,258 +492,6 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
       plotData?.curves[0] ??
       null;
 
-    // Marcadores anticolisão de etapas TGA (T_onset e T_max DTG)
-    const tgaStepMarkers = useMemo(() => {
-      if (
-        mode !== 'tga' ||
-        !options.showStepMarkers ||
-        !activeCurveItem ||
-        !activeCurveItem.entry.result.tga
-      ) {
-        return [];
-      }
-      const { entry, xs, ys, offset } = activeCurveItem;
-      const steps = entry.result.tga!.steps;
-
-      const placed: Array<{
-        id: string;
-        px: number;
-        py: number;
-        labelX: number;
-        labelY: number;
-        textAnchor: 'start' | 'middle';
-        label: string;
-        color: string;
-      }> = [];
-
-      const boxesOverlap = (
-        ax: number,
-        ay: number,
-        aw: number,
-        ah: number,
-        bx: number,
-        by: number,
-        bw: number,
-        bh: number,
-      ) =>
-        Math.abs(ax - bx) < (aw + bw) * 0.5 &&
-        Math.abs(ay - by) < (ah + bh) * 0.5;
-
-      const labelW = 84;
-      const labelH = 14;
-
-      for (const step of steps) {
-        // 1. Tonset: acima do ombro inicial da curva
-        const pxOn = xScale(step.tOnsetC);
-        if (Number.isFinite(pxOn) && pxOn >= 18 && pxOn <= innerWidth - 18) {
-          const pyOn = yScale(interpolateYAt(xs, ys, step.tOnsetC) + offset);
-          if (Number.isFinite(pyOn)) {
-            let labelY = Math.max(14, pyOn - 14);
-            let attempts = 0;
-            while (
-              attempts < 5 &&
-              placed.some((p) => {
-                const pCenterX = p.textAnchor === 'start' ? p.labelX + labelW * 0.5 : p.labelX;
-                return boxesOverlap(pxOn, labelY, labelW, labelH, pCenterX, p.labelY, labelW, labelH);
-              })
-            ) {
-              labelY = Math.max(14, pyOn - 14 - (attempts + 1) * 14);
-              attempts += 1;
-            }
-            placed.push({
-              id: `onset-${step.index}`,
-              px: pxOn,
-              py: pyOn,
-              labelX: pxOn,
-              labelY,
-              textAnchor: 'middle',
-              label: `Ton ${formatTickValue(step.tOnsetC, 50)} °C`,
-              color: '#0369a1',
-            });
-          }
-        }
-
-        // 2. Tmáx (pico DTG): deslocado para fora da curva (à direita ou abaixo do ponto de inflexão)
-        const pxMax = xScale(step.tPeakDtgC);
-        if (Number.isFinite(pxMax) && pxMax >= 18 && pxMax <= innerWidth - 18) {
-          const pyMax = yScale(interpolateYAt(xs, ys, step.tPeakDtgC) + offset);
-          if (Number.isFinite(pyMax)) {
-            const canPlaceRight = pxMax + 14 + labelW <= innerWidth - 4;
-            const candidatePositions: Array<{
-              lx: number;
-              ly: number;
-              anchor: 'start' | 'middle';
-            }> = canPlaceRight
-              ? [
-                  { lx: pxMax + 12, ly: Math.min(innerHeight - 10, Math.max(14, pyMax + 3)), anchor: 'start' },
-                  { lx: pxMax + 12, ly: Math.min(innerHeight - 10, pyMax + 17), anchor: 'start' },
-                  { lx: pxMax, ly: Math.min(innerHeight - 8, pyMax + 20), anchor: 'middle' },
-                  { lx: pxMax + 12, ly: Math.max(14, pyMax - 12), anchor: 'start' },
-                ]
-              : [
-                  { lx: pxMax, ly: Math.min(innerHeight - 8, pyMax + 18), anchor: 'middle' },
-                  { lx: pxMax, ly: Math.min(innerHeight - 8, pyMax + 32), anchor: 'middle' },
-                  { lx: pxMax, ly: Math.max(14, pyMax - 18), anchor: 'middle' },
-                ];
-
-            let chosen = candidatePositions[0];
-            for (const cand of candidatePositions) {
-              const candCenterX = cand.anchor === 'start' ? cand.lx + labelW * 0.5 : cand.lx;
-              const collidesWithLabel = placed.some((p) => {
-                const pCenterX = p.textAnchor === 'start' ? p.labelX + labelW * 0.5 : p.labelX;
-                return boxesOverlap(candCenterX, cand.ly, labelW, labelH, pCenterX, p.labelY, labelW, labelH);
-              });
-              const collidesWithPoint = placed.some((p) =>
-                boxesOverlap(candCenterX, cand.ly, labelW, labelH, p.px, p.py, 12, 12),
-              );
-              if (!collidesWithLabel && !collidesWithPoint) {
-                chosen = cand;
-                break;
-              }
-            }
-
-            placed.push({
-              id: `tmax-${step.index}`,
-              px: pxMax,
-              py: pyMax,
-              labelX: chosen.lx,
-              labelY: chosen.ly,
-              textAnchor: chosen.anchor,
-              label: `Tmáx ${formatTickValue(step.tPeakDtgC, 50)} °C`,
-              color: '#b91c1c',
-            });
-          }
-        }
-      }
-      return placed;
-    }, [mode, options.showStepMarkers, activeCurveItem, xScale, yScale, innerWidth, innerHeight]);
-
-    // Marcadores anticolisão de eventos DSC (Tg, Tonset, Tc/Tcc/Tm)
-    const dscEventMarkers = useMemo(() => {
-      if (
-        mode !== 'dsc' ||
-        !options.showEventMarkers ||
-        !activeCurveItem ||
-        !activeCurveItem.entry.result.dsc
-      ) {
-        return [];
-      }
-      const { entry, xs, ys, offset } = activeCurveItem;
-      const dsc = entry.result.dsc!;
-
-      const placed: Array<{
-        id: string;
-        px: number;
-        py: number;
-        labelX: number;
-        labelY: number;
-        textAnchor: 'start' | 'middle' | 'end';
-        label: string;
-        color: string;
-      }> = [];
-
-      const labelW = 84;
-      const labelH = 14;
-
-      const tryPlace = (
-        id: string,
-        tempC: number,
-        label: string,
-        color: string,
-        preferBelow: boolean,
-        isOnset = false,
-      ) => {
-        const px = xScale(tempC);
-        if (!Number.isFinite(px) || px < 18 || px > innerWidth - 18) return;
-        const yVal = interpolateYAt(xs, ys, tempC) + offset;
-        const py = yScale(yVal);
-        if (!Number.isFinite(py)) return;
-
-        // Para Ton próximo à base/subida de picos adjacentes, desloca levemente à esquerda e dá respiro vertical
-        const useLeftShift = isOnset && px > labelW + 14;
-        const labelX = useLeftShift ? px - 8 : px;
-        const textAnchor: 'start' | 'middle' | 'end' = useLeftShift
-          ? 'end'
-          : 'middle';
-        const candCenterX =
-          textAnchor === 'end' ? labelX - labelW * 0.5 : labelX;
-
-        const baseGap = isOnset ? 22 : 16;
-        let labelY = preferBelow
-          ? Math.min(innerHeight - 8, py + baseGap)
-          : Math.max(14, py - baseGap + 2);
-
-        let attempts = 0;
-        while (
-          attempts < 6 &&
-          placed.some((p) => {
-            const pCenterX =
-              p.textAnchor === 'end'
-                ? p.labelX - labelW * 0.5
-                : p.textAnchor === 'start'
-                  ? p.labelX + labelW * 0.5
-                  : p.labelX;
-            const hitsLabel =
-              Math.abs(pCenterX - candCenterX) < labelW &&
-              Math.abs(p.labelY - labelY) < labelH;
-            const hitsPoint =
-              Math.abs(p.px - candCenterX) < labelW * 0.55 &&
-              Math.abs(p.py - labelY) < 12;
-            return hitsLabel || hitsPoint;
-          })
-        ) {
-          const step = (attempts + 1) * 14;
-          labelY = preferBelow
-            ? Math.min(innerHeight - 8, py + baseGap + step)
-            : Math.max(14, py - baseGap + 2 - step);
-          attempts += 1;
-        }
-
-        placed.push({ id, px, py, labelX, labelY, textAnchor, label, color });
-      };
-
-      if (dsc.primaryTg) {
-        tryPlace(
-          'tg-mid',
-          dsc.primaryTg.tMidC,
-          `Tg ${formatTickValue(dsc.primaryTg.tMidC, 50)} °C`,
-          '#7c3aed',
-          false,
-        );
-      }
-
-      for (const peak of dsc.peaks) {
-        const sym =
-          peak.role === 'melting'
-            ? 'Tm'
-            : peak.role === 'cold_crystallization'
-              ? 'Tcc'
-              : peak.role === 'crystallization'
-                ? 'Tc'
-                : `P${peak.index}`;
-        const isUp =
-          (dsc.convention === 'exo_down' && peak.type === 'endothermic') ||
-          (dsc.convention === 'exo_up' && peak.type === 'exothermic');
-        tryPlace(
-          `pk-${peak.index}`,
-          peak.tPeakC,
-          `${sym} ${formatTickValue(peak.tPeakC, 50)} °C`,
-          peak.type === 'endothermic' ? '#0369a1' : '#b45309',
-          !isUp,
-        );
-        tryPlace(
-          `onset-${peak.index}`,
-          peak.tOnsetC,
-          `Ton ${formatTickValue(peak.tOnsetC, 50)} °C`,
-          '#475569',
-          isUp,
-          true,
-        );
-      }
-
-      return placed;
-    }, [mode, options.showEventMarkers, activeCurveItem, xScale, yScale, innerWidth, innerHeight]);
-
     const resolvedTitle = options.title.trim();
     const frameStroke = options.publicationMode ? '#0f172a' : '#334155';
     const gridStroke = options.publicationMode ? '#e2e8f0' : '#f1f5f9';
@@ -743,21 +502,275 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
       !isStacked && plotData !== null && plotData.curves.length > 1;
     const legendFontSize = 10.5;
     const legendLineH = 16;
-    const legendBoxW = showOverlayLegend
-      ? Math.min(
-          250,
-          Math.max(
-            135,
-            ...plotData.curves.map((c) => c.entry.name.length * 6.1 + 42),
+
+    // Motor compartilhado de ocupação 2D: curvas TGA/DTG/DSC, áreas/baselines, legenda e todos os rótulos
+    const plotLayout = useMemo(() => {
+      if (!plotData) {
+        return {
+          legendBox: null,
+          markerPoints: [] as Array<{ id: string; px: number; py: number; color: string }>,
+          smartLabels: [],
+          labelColors: new Map<string, string>(),
+        };
+      }
+
+      const grid = createOccupancyGrid(innerWidth, innerHeight, 4);
+
+      const toGridPoints = (
+        xs: readonly number[],
+        ys: readonly number[],
+        yMap: (v: number) => number,
+        offset = 0,
+      ): GridPoint[] => {
+        const pts: GridPoint[] = [];
+        for (let i = 0; i < xs.length; i += 1) {
+          pts.push({ x: xScale(xs[i]), y: yMap(ys[i] + offset) });
+        }
+        return pts;
+      };
+
+      // 1. Rasteriza todas as curvas principais (incluindo múltiplas amostras)
+      for (const curve of plotData.curves) {
+        grid.markPolyline(
+          toGridPoints(curve.xs, curve.ys, yScale, curve.offset),
+          100,
+          4,
+        );
+      }
+
+      // 2. Rasteriza curva DTG vermelha tracejada quando visível
+      if (showDtgRightAxis && dtgScale && activeEntry?.result.tga) {
+        grid.markPolyline(
+          toGridPoints(
+            activeEntry.result.temperatureC,
+            activeEntry.result.tga.dtgPctPerC,
+            dtgScale,
           ),
-        )
-      : 0;
-    const legendBoxH = showOverlayLegend
-      ? plotData.curves.length * legendLineH + 10
-      : 0;
-    const legendX =
-      mode === 'tga' ? 10 : Math.max(10, innerWidth - legendBoxW - 10);
-    const legendY = mode === 'tga' ? Math.max(10, innerHeight - legendBoxH - 10) : 10;
+          100,
+          4,
+        );
+      }
+
+      // 3. Rasteriza linhas de base locais de integração no DSC
+      if (
+        mode === 'dsc' &&
+        options.showDscAreas &&
+        activeCurveItem?.entry.result.dsc
+      ) {
+        for (const peak of activeCurveItem.entry.result.dsc.peaks) {
+          grid.markPolyline(
+            [
+              {
+                x: xScale(peak.baseline.tStartC),
+                y: yScale(peak.baseline.yStart + activeCurveItem.offset),
+              },
+              {
+                x: xScale(peak.baseline.tEndC),
+                y: yScale(peak.baseline.yEnd + activeCurveItem.offset),
+              },
+            ],
+            80,
+            3,
+          );
+        }
+      }
+
+      // 4. Coleta pontos-âncora e marca na grade antes de posicionar legenda e rótulos
+      const markerPoints: Array<{ id: string; px: number; py: number; color: string }> = [];
+      const labelInputs: SmartLabelInput[] = [];
+      const labelColors = new Map<string, string>();
+
+      if (
+        mode === 'tga' &&
+        options.showStepMarkers &&
+        activeCurveItem &&
+        activeCurveItem.entry.result.tga
+      ) {
+        const { entry, xs, ys, offset } = activeCurveItem;
+        for (const step of entry.result.tga!.steps) {
+          const pxOn = xScale(step.tOnsetC);
+          if (Number.isFinite(pxOn) && pxOn >= 4 && pxOn <= innerWidth - 4) {
+            const pyOn = yScale(interpolateYAt(xs, ys, step.tOnsetC) + offset);
+            if (Number.isFinite(pyOn) && pyOn >= 0 && pyOn <= innerHeight) {
+              const id = `onset-${step.index}`;
+              markerPoints.push({ id, px: pxOn, py: pyOn, color: '#0369a1' });
+              grid.markPoint(pxOn, pyOn, 5, 130);
+              labelInputs.push({
+                id,
+                text: `T_{on} ${formatTickValue(step.tOnsetC, 50)} °C`,
+                anchorX: pxOn,
+                anchorY: pyOn,
+                priority: 85 - step.index,
+                fontSize: 9.5,
+                preferredSide: 'top',
+              });
+              labelColors.set(id, '#0369a1');
+            }
+          }
+
+          const pxMax = xScale(step.tPeakDtgC);
+          if (Number.isFinite(pxMax) && pxMax >= 4 && pxMax <= innerWidth - 4) {
+            const pyMax = yScale(interpolateYAt(xs, ys, step.tPeakDtgC) + offset);
+            if (Number.isFinite(pyMax) && pyMax >= 0 && pyMax <= innerHeight) {
+              const id = `tmax-${step.index}`;
+              markerPoints.push({ id, px: pxMax, py: pyMax, color: '#b91c1c' });
+              grid.markPoint(pxMax, pyMax, 5, 130);
+              labelInputs.push({
+                id,
+                text: `T_{máx} ${formatTickValue(step.tPeakDtgC, 50)} °C`,
+                anchorX: pxMax,
+                anchorY: pyMax,
+                priority: 95 - step.index,
+                fontSize: 9.5,
+                preferredSide: 'right',
+              });
+              labelColors.set(id, '#b91c1c');
+            }
+          }
+        }
+      }
+
+      if (
+        mode === 'dsc' &&
+        options.showEventMarkers &&
+        activeCurveItem &&
+        activeCurveItem.entry.result.dsc
+      ) {
+        const { entry, xs, ys, offset } = activeCurveItem;
+        const dsc = entry.result.dsc!;
+
+        const addDscEvent = (
+          id: string,
+          tempC: number,
+          text: string,
+          color: string,
+          priority: number,
+          preferredSide: 'top' | 'bottom',
+        ) => {
+          const px = xScale(tempC);
+          if (!Number.isFinite(px) || px < 4 || px > innerWidth - 4) return;
+          const py = yScale(interpolateYAt(xs, ys, tempC) + offset);
+          if (!Number.isFinite(py) || py < 0 || py > innerHeight) return;
+          markerPoints.push({ id, px, py, color });
+          grid.markPoint(px, py, 5, 130);
+          labelInputs.push({
+            id,
+            text,
+            anchorX: px,
+            anchorY: py,
+            priority,
+            fontSize: 9.5,
+            preferredSide,
+          });
+          labelColors.set(id, color);
+        };
+
+        if (dsc.primaryTg) {
+          addDscEvent(
+            'tg-mid',
+            dsc.primaryTg.tMidC,
+            `T_g ${formatTickValue(dsc.primaryTg.tMidC, 50)} °C`,
+            '#7c3aed',
+            100,
+            'top',
+          );
+        }
+
+        for (const peak of dsc.peaks) {
+          const sym =
+            peak.role === 'melting'
+              ? 'T_m'
+              : peak.role === 'cold_crystallization'
+                ? 'T_{cc}'
+                : peak.role === 'crystallization'
+                  ? 'T_c'
+                  : `P_${peak.index}`;
+          const isUp =
+            (dsc.convention === 'exo_down' && peak.type === 'endothermic') ||
+            (dsc.convention === 'exo_up' && peak.type === 'exothermic');
+
+          addDscEvent(
+            `pk-${peak.index}`,
+            peak.tPeakC,
+            `${sym} ${formatTickValue(peak.tPeakC, 50)} °C`,
+            peak.type === 'endothermic' ? '#0369a1' : '#b45309',
+            90 - peak.index,
+            isUp ? 'top' : 'bottom',
+          );
+          addDscEvent(
+            `onset-${peak.index}`,
+            peak.tOnsetC,
+            `T_{on} ${formatTickValue(peak.tOnsetC, 50)} °C`,
+            '#475569',
+            70 - peak.index,
+            isUp ? 'bottom' : 'top',
+          );
+        }
+      }
+
+      // 5. Posiciona legenda multi-curva via placeFloatingBox (marcando peso 1000 na grade)
+      const legendBoxW = showOverlayLegend
+        ? Math.min(
+            260,
+            Math.max(
+              135,
+              ...plotData.curves.map(
+                (c) =>
+                  estimateLabelWidth(truncateText(c.entry.name, 26), legendFontSize) +
+                  42,
+              ),
+            ),
+          )
+        : 0;
+      const legendBoxH = showOverlayLegend
+        ? plotData.curves.length * legendLineH + 10
+        : 0;
+      const legendOrder: LegendCorner[] =
+        mode === 'tga'
+          ? ['bottom-left', 'top-right', 'bottom-right', 'top-left', 'bottom-center', 'top-center']
+          : ['top-right', 'top-left', 'bottom-right', 'bottom-left', 'top-center', 'bottom-center'];
+
+      const legendBox = showOverlayLegend
+        ? placeFloatingBox(
+            grid,
+            { width: legendBoxW, height: legendBoxH },
+            { width: innerWidth, height: innerHeight },
+            { preferredOrder: legendOrder, margin: 10 },
+          )
+        : null;
+
+      // 6. Posiciona TODOS os rótulos em uma única passada com placeSmartLabels
+      const smartLabels = placeSmartLabels(
+        grid,
+        labelInputs,
+        { width: innerWidth, height: innerHeight },
+        { margin: 8 },
+      );
+
+      return {
+        legendBox,
+        markerPoints,
+        smartLabels,
+        labelColors,
+      };
+    }, [
+      activeCurveItem,
+      activeEntry,
+      dtgScale,
+      innerHeight,
+      innerWidth,
+      legendFontSize,
+      legendLineH,
+      mode,
+      options.showDscAreas,
+      options.showEventMarkers,
+      options.showStepMarkers,
+      plotData,
+      showDtgRightAxis,
+      showOverlayLegend,
+      xScale,
+      yScale,
+    ]);
 
     return (
       <section className="rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
@@ -1046,6 +1059,7 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                   </defs>
 
                   <rect
+                    data-export-bg="true"
                     x={0}
                     y={0}
                     width={SVG_WIDTH}
@@ -1054,7 +1068,8 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                   />
 
                   {resolvedTitle.length > 0 && (
-                    <text
+                    <SciText
+                      text={resolvedTitle}
                       x={margin.left + innerWidth / 2}
                       y={17}
                       textAnchor="middle"
@@ -1062,9 +1077,7 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                       fontSize={13.5}
                       fontWeight={600}
                       style={{ fontFamily: FONT_FAMILY }}
-                    >
-                      {resolvedTitle}
-                    </text>
+                    />
                   )}
 
                   <g transform={`translate(${margin.left}, ${margin.top})`}>
@@ -1199,78 +1212,61 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                           />
                         )}
 
-                      {/* Marcadores de etapas TGA */}
-                      {tgaStepMarkers.map((m) => (
-                        <g key={m.id}>
-                          <line
-                            x1={m.px}
-                            y1={m.py}
-                            x2={m.textAnchor === 'start' ? m.labelX - 3 : m.labelX}
-                            y2={
-                              m.textAnchor === 'start'
-                                ? m.labelY - 3
-                                : m.labelY + (m.labelY < m.py ? 3 : -9)
-                            }
-                            stroke={m.color}
-                            strokeWidth={0.9}
-                            strokeDasharray="2 2"
-                          />
-                          <circle
-                            cx={m.px}
-                            cy={m.py}
-                            r={3}
-                            fill={m.color}
-                            stroke="#ffffff"
-                            strokeWidth={1}
-                          />
-                          <text
-                            x={m.labelX}
-                            y={m.labelY}
-                            textAnchor={m.textAnchor}
-                            fill={m.color}
-                            fontSize={9.5}
-                            fontWeight={600}
-                            style={{ fontFamily: FONT_FAMILY }}
-                          >
-                            {m.label}
-                          </text>
-                        </g>
-                      ))}
-
-                      {/* Marcadores de eventos DSC */}
-                      {dscEventMarkers.map((m) => (
-                        <g key={m.id}>
-                          <line
-                            x1={m.px}
-                            y1={m.py}
-                            x2={m.labelX}
-                            y2={m.labelY + (m.labelY < m.py ? 3 : -9)}
-                            stroke={m.color}
-                            strokeWidth={0.9}
-                            strokeDasharray="2 2"
-                          />
-                          <circle
-                            cx={m.px}
-                            cy={m.py}
-                            r={3}
-                            fill={m.color}
-                            stroke="#ffffff"
-                            strokeWidth={1}
-                          />
-                          <text
-                            x={m.labelX}
-                            y={m.labelY}
-                            textAnchor={m.textAnchor}
-                            fill={m.color}
-                            fontSize={9.5}
-                            fontWeight={600}
-                            style={{ fontFamily: FONT_FAMILY }}
-                          >
-                            {m.label}
-                          </text>
-                        </g>
+                      {/* Pontos-âncora dos marcadores TGA / DSC (dentro do clip das curvas) */}
+                      {plotLayout.markerPoints.map((m) => (
+                        <circle
+                          key={`pt-${m.id}`}
+                          cx={m.px}
+                          cy={m.py}
+                          r={3.2}
+                          fill={m.color}
+                          stroke="#ffffff"
+                          strokeWidth={1.1}
+                        />
                       ))}
                     </g>
+
+                    {/* Camada de rótulos TGA / DSC fora do clipPath das curvas */}
+                    {plotLayout.smartLabels.length > 0 && (
+                      <g>
+                        {plotLayout.smartLabels.map((lbl) => {
+                          const color = plotLayout.labelColors.get(lbl.id) ?? '#0f172a';
+                          return (
+                            <g key={`lbl-${lbl.id}`}>
+                              {lbl.leaderLine && (
+                                <line
+                                  x1={lbl.leaderLine.x1}
+                                  y1={lbl.leaderLine.y1}
+                                  x2={lbl.leaderLine.x2}
+                                  y2={lbl.leaderLine.y2}
+                                  stroke={color}
+                                  strokeWidth={0.9}
+                                  strokeDasharray="2 2"
+                                  strokeOpacity={0.8}
+                                />
+                              )}
+                              <LabelPill
+                                x={lbl.x}
+                                y={lbl.y}
+                                width={lbl.width}
+                                height={lbl.height}
+                                fillOpacity={0.9}
+                              />
+                              <SciText
+                                text={lbl.text}
+                                x={lbl.textX}
+                                y={lbl.textY}
+                                textAnchor="middle"
+                                fill={color}
+                                fontSize={9.5}
+                                fontWeight={600}
+                                style={{ fontFamily: FONT_FAMILY }}
+                              />
+                            </g>
+                          );
+                        })}
+                      </g>
+                    )}
 
                     {/* Moldura completa do gráfico */}
                     <rect
@@ -1399,14 +1395,16 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                       </>
                     )}
 
-                    {/* Legenda em modo sobreposto multi-amostra */}
-                    {showOverlayLegend && plotData && (
-                      <g transform={`translate(${legendX}, ${legendY})`}>
+                    {/* Legenda adaptativa em modo sobreposto multi-amostra */}
+                    {showOverlayLegend && plotData && plotLayout.legendBox && (
+                      <g
+                        transform={`translate(${plotLayout.legendBox.x}, ${plotLayout.legendBox.y})`}
+                      >
                         <rect
                           x={0}
                           y={0}
-                          width={legendBoxW}
-                          height={legendBoxH}
+                          width={plotLayout.legendBox.width}
+                          height={plotLayout.legendBox.height}
                           rx={4}
                           fill="#ffffff"
                           fillOpacity={0.93}
@@ -1425,16 +1423,15 @@ export const ThermalPlotSvg = forwardRef<SVGSVGElement, ThermalPlotSvgProps>(
                                 stroke={c.entry.color}
                                 strokeWidth={2.2}
                               />
-                              <text
+                              <SciText
+                                text={truncateText(c.entry.name, 26)}
                                 x={32}
                                 y={cy}
                                 fill="#0f172a"
                                 fontSize={legendFontSize}
                                 fontWeight={c.entry.isActive ? 600 : 400}
                                 style={{ fontFamily: FONT_FAMILY }}
-                              >
-                                {truncateText(c.entry.name, 26)}
-                              </text>
+                              />
                             </g>
                           );
                         })}
