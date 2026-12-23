@@ -22,7 +22,9 @@ import {
   type RheologySamplePreset,
 } from '../../modules/rheology/index.ts';
 import {
+  KINETICS_SAMPLE_PRESETS,
   THERMAL_SAMPLE_PRESETS,
+  type KineticsSamplePreset,
   type ThermalSamplePreset,
 } from '../../modules/thermal/index.ts';
 import {
@@ -60,6 +62,7 @@ export interface WelcomeLandingProps {
   onSelectRamanSample?: (preset: RamanSamplePreset) => void;
   onSelectRamanBatch?: () => void;
   onSelectThermalSample?: (preset: ThermalSamplePreset) => void;
+  onSelectThermalKineticsSample?: (preset: KineticsSamplePreset) => void;
   onSelectLuminescenceSample?: (preset: LuminescenceSamplePreset) => void;
   onSelectTmaDtaSample?: (preset: TmaDtaSamplePreset) => void;
   onSelectRheologySample?: (preset: RheologySamplePreset) => void;
@@ -84,6 +87,7 @@ export function WelcomeLanding({
   onSelectRamanSample,
   onSelectRamanBatch,
   onSelectThermalSample,
+  onSelectThermalKineticsSample,
   onSelectLuminescenceSample,
   onSelectTmaDtaSample,
   onSelectRheologySample,
@@ -612,6 +616,46 @@ export function WelcomeLanding({
                           {badge}
                         </span>
                       ))}
+                    </div>
+                  </button>
+                ))}
+                {KINETICS_SAMPLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onSelectThermalKineticsSample?.(preset)}
+                    className="group flex flex-col justify-between rounded-lg border border-blue-200/70 bg-blue-50/40 p-4 text-left transition-all hover:border-blue-500/70 hover:bg-white hover:shadow-xs dark:border-sky-900/60 dark:bg-sky-950/20 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                          <FileSpreadsheet
+                            className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                            aria-hidden="true"
+                          />
+                          {preset.name}
+                        </span>
+                        <ArrowRight
+                          className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                        {preset.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      <span className="rounded border border-blue-200 bg-white px-2 py-0.5 text-xs font-semibold text-blue-700 dark:border-sky-800 dark:bg-[#111827] dark:text-sky-300">
+                        Cinética Térmica
+                      </span>
+                      <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300">
+                        {preset.mode === 'kissinger'
+                          ? 'Kissinger · ASTM E698'
+                          : preset.mode === 'isoconversional'
+                            ? 'OFW · ASTM E1641 / KAS'
+                            : 'Avrami / JMAK'}
+                      </span>
                     </div>
                   </button>
                 ))}

@@ -7,10 +7,17 @@ import {
   Moon,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Sun,
   Upload,
 } from 'lucide-react';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+} from 'react';
 import {
   readScientificFile,
   SCIENTIFIC_FILE_ACCEPT,
@@ -38,7 +45,9 @@ import {
   type LuminescenceSamplePreset,
 } from './modules/luminescence/index.ts';
 import {
+  getKineticsPresetsByMode,
   thermalMethodology,
+  type KineticsSamplePreset,
   type ThermalSamplePreset,
 } from './modules/thermal/index.ts';
 import {
@@ -78,6 +87,7 @@ import { useFtirWorkspace } from './hooks/useFtirWorkspace.ts';
 import { useLuminescenceWorkspace } from './hooks/useLuminescenceWorkspace.ts';
 import { useRamanWorkspace } from './hooks/useRamanWorkspace.ts';
 import { useThermalWorkspace } from './hooks/useThermalWorkspace.ts';
+import { useThermalKineticsWorkspace } from './hooks/useThermalKineticsWorkspace.ts';
 import { useTmaDtaWorkspace } from './hooks/useTmaDtaWorkspace.ts';
 import { useRheologyWorkspace } from './hooks/useRheologyWorkspace.ts';
 import { useViscometryWorkspace } from './hooks/useViscometryWorkspace.ts';
@@ -129,6 +139,15 @@ import {
   type ThermalPlotDisplayOptions,
   type ThermalPlotSeriesEntry,
 } from './components/thermal/index.ts';
+import {
+  DEFAULT_KINETICS_PLOT_OPTIONS,
+  KineticsDataTable,
+  KineticsExportPanel,
+  KineticsParamsPanel,
+  KineticsPlotSvg,
+  KineticsResultsCards,
+  type KineticsPlotDisplayOptions,
+} from './components/thermal/kinetics/index.ts';
 import {
   DEFAULT_TMADTA_PLOT_OPTIONS,
   TmaDtaDataTable,
@@ -374,6 +393,9 @@ export function App() {
   const eprSvgRef = useRef<SVGSVGElement>(null);
   const tribologySvgRef = useRef<SVGSVGElement>(null);
   const thermalSvgRef = useRef<SVGSVGElement>(null);
+  const thermalKineticsSvgRef = useRef<SVGSVGElement>(null);
+  const kineticsFileInputRef = useRef<HTMLInputElement>(null);
+  const kineticsDragCounterRef = useRef(0);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
   const xrdFilePickerRef = useRef<HTMLInputElement>(null);
@@ -424,6 +446,9 @@ export function App() {
     useState<RamanBottomTabId>('peaks');
 
   const thermalWorkspace = useThermalWorkspace();
+  const [thermalSubWorkspace, setThermalSubWorkspace] = useState<
+    'curves' | 'kinetics'
+  >('curves');
   const [thermalPlotOptions, setThermalPlotOptions] =
     useState<ThermalPlotDisplayOptions>(() => ({
       ...DEFAULT_THERMAL_PLOT_OPTIONS,
@@ -431,6 +456,20 @@ export function App() {
     }));
   const [thermalActiveTab, setThermalActiveTab] =
     useState<ThermalBottomTabId>('events');
+
+  const thermalKineticsWorkspace = useThermalKineticsWorkspace();
+  const [kineticsPlotOptions, setKineticsPlotOptions] =
+    useState<KineticsPlotDisplayOptions>(() => ({
+      ...DEFAULT_KINETICS_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_KINETICS_PLOT_OPTIONS.axisLimits },
+    }));
+  const [kineticsActiveTab, setKineticsActiveTab] = useState<
+    'details' | 'export' | 'methodology'
+  >('details');
+  const [kineticsIsDragging, setKineticsIsDragging] = useState(false);
+  const [kineticsDropError, setKineticsDropError] = useState<string | null>(
+    null,
+  );
 
   const luminescenceWorkspace = useLuminescenceWorkspace();
   const [luminescencePlotOptions, setLuminescencePlotOptions] =
@@ -952,6 +991,7 @@ export function App() {
 
   const handleSelectThermalSample = (preset: ThermalSamplePreset) => {
     const created = thermalWorkspace.loadSamplePreset(preset);
+    setThermalSubWorkspace('curves');
     setThermalPlotOptions((prev) => ({
       ...prev,
       multiSampleMode: 'overlay',
@@ -959,6 +999,76 @@ export function App() {
       axisLimits: { ...DEFAULT_THERMAL_PLOT_OPTIONS.axisLimits },
     }));
     setThermalActiveTab('events');
+  };
+
+  const handleSelectThermalKineticsSample = (preset: KineticsSamplePreset) => {
+    setKineticsDropError(null);
+    thermalKineticsWorkspace.loadPreset(preset);
+    setThermalSubWorkspace('kinetics');
+    setKineticsPlotOptions({
+      ...DEFAULT_KINETICS_PLOT_OPTIONS,
+      title: preset.name,
+      axisLimits: { ...DEFAULT_KINETICS_PLOT_OPTIONS.axisLimits },
+    });
+    setKineticsActiveTab('details');
+  };
+
+  const handleKineticsFilesImport = async (files: File[]) => {
+    if (files.length === 0) return;
+    setKineticsDropError(null);
+    try {
+      if (thermalKineticsWorkspace.mode === 'kissinger') {
+        await thermalKineticsWorkspace.importKissingerFile(files[0]);
+      } else if (thermalKineticsWorkspace.mode === 'isoconversional') {
+        await thermalKineticsWorkspace.addIsoFiles(files);
+      } else {
+        await thermalKineticsWorkspace.importAvramiFile(files[0]);
+      }
+    } catch (err) {
+      setKineticsDropError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao importar arquivo(s) para Cinética Térmica.',
+      );
+    }
+  };
+
+  const handleKineticsDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    kineticsDragCounterRef.current += 1;
+    if (e.dataTransfer.types.includes('Files')) {
+      setKineticsIsDragging(true);
+    }
+  };
+
+  const handleKineticsDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleKineticsDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    kineticsDragCounterRef.current = Math.max(
+      0,
+      kineticsDragCounterRef.current - 1,
+    );
+    if (kineticsDragCounterRef.current === 0) {
+      setKineticsIsDragging(false);
+    }
+  };
+
+  const handleKineticsDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    kineticsDragCounterRef.current = 0;
+    setKineticsIsDragging(false);
+    const dropped = Array.from(e.dataTransfer.files ?? []);
+    if (dropped.length > 0) {
+      void handleKineticsFilesImport(dropped);
+    }
   };
 
   const thermalPlotSeries: ThermalPlotSeriesEntry[] = useMemo(
@@ -3501,172 +3611,422 @@ export function App() {
             </div>
           )
         ) : isThermal ? (
-          !thermalWorkspace.activeSpecimen ? (
-            <WelcomeLanding
-              techniqueId="thermal"
-              onFilesSelected={(files) => {
-                void handleThermalFilesAdded(files);
-              }}
-              onSelectSample={handleSelectSample}
-              onSelectThermalSample={handleSelectThermalSample}
-            />
-          ) : (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
-              {/* Sidebar esquerda Análise Térmica (TGA / DSC) */}
-              <aside>
-                <ThermalParamsPanel
-                  params={thermalWorkspace.activeSpecimen.params}
-                  onChangeParams={(nextParams) => {
-                    const prevMode =
-                      thermalWorkspace.activeSpecimen!.params.mode;
-                    if (nextParams.mode !== prevMode) {
-                      setThermalPlotOptions((prev) => ({
-                        ...prev,
-                        axisLimits: {
-                          ...prev.axisLimits,
-                          yMin: null,
-                          yMax: null,
-                        },
-                      }));
+          <div className="space-y-3.5">
+            {/* Alternador discreto de sub-workspace dentro da aba TGA / DSC */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-3.5 py-2 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+              <div className="inline-flex rounded-md border border-slate-200 bg-slate-100/80 p-0.5 dark:border-slate-700 dark:bg-[#1A2234]">
+                <button
+                  type="button"
+                  onClick={() => setThermalSubWorkspace('curves')}
+                  className={`cursor-pointer rounded px-3 py-1 text-xs font-semibold transition-colors ${
+                    thermalSubWorkspace === 'curves'
+                      ? 'bg-white text-blue-700 shadow-xs dark:bg-[#111827] dark:text-sky-300'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  Curvas TGA / DSC
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setThermalSubWorkspace('kinetics')}
+                  className={`cursor-pointer rounded px-3 py-1 text-xs font-semibold transition-colors ${
+                    thermalSubWorkspace === 'kinetics'
+                      ? 'bg-white text-blue-700 shadow-xs dark:bg-[#111827] dark:text-sky-300'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  Cinética Térmica
+                </button>
+              </div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {thermalSubWorkspace === 'curves'
+                  ? 'Termogravimetria (TGA/DTG) e Calorimetria Exploratória Diferencial (DSC)'
+                  : 'Kissinger (ASTM E698) · Isoconversional OFW (ASTM E1641) / KAS · Avrami / JMAK'}
+              </span>
+            </div>
+
+            {thermalSubWorkspace === 'kinetics' ? (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+                <aside>
+                  <KineticsParamsPanel workspace={thermalKineticsWorkspace} />
+                </aside>
+
+                <div
+                  className={`relative min-w-0 space-y-3.5 rounded-lg transition-all ${
+                    kineticsIsDragging
+                      ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-sky-400 dark:ring-offset-[#0B1120]'
+                      : ''
+                  }`}
+                  onDragEnter={handleKineticsDragEnter}
+                  onDragOver={handleKineticsDragOver}
+                  onDragLeave={handleKineticsDragLeave}
+                  onDrop={handleKineticsDrop}
+                >
+                  <input
+                    ref={kineticsFileInputRef}
+                    type="file"
+                    accept=".csv,.txt,.tsv,.dat"
+                    multiple={
+                      thermalKineticsWorkspace.mode === 'isoconversional'
                     }
-                    thermalWorkspace.updateSpecimenParams(
-                      thermalWorkspace.activeSpecimen!.id,
-                      nextParams,
-                    );
-                  }}
-                  onApplyToAll={
-                    thermalWorkspace.specimens.length >= 2
-                      ? () =>
-                          thermalWorkspace.applyParamsToAll(
-                            thermalWorkspace.activeSpecimen!.id,
-                          )
-                      : undefined
-                  }
-                  specimens={thermalWorkspace.specimens}
-                  activeSpecimen={thermalWorkspace.activeSpecimen}
-                  onSelectSpecimen={(id) =>
-                    thermalWorkspace.setActiveSpecimenId(id)
-                  }
-                  onAddFiles={(files) => {
-                    void handleThermalFilesAdded(files);
-                  }}
-                  onCycleColor={thermalWorkspace.cycleSpecimenColor}
-                  onRenameSpecimen={thermalWorkspace.renameSpecimen}
-                  onToggleVisible={thermalWorkspace.toggleSpecimenVisibility}
-                  onToggleIncludeInStats={
-                    thermalWorkspace.toggleSpecimenIncludeInStats
-                  }
-                  onRemoveSpecimen={thermalWorkspace.removeSpecimen}
-                  onClearAll={handleRequestNewSession}
-                  onRequestNewSession={handleRequestNewSession}
-                  onReplaceSpecimenFile={thermalWorkspace.replaceSpecimenFile}
-                  onChangeParseOptions={
-                    thermalWorkspace.updateSpecimenParseOptions
-                  }
-                  onChangeColumns={thermalWorkspace.updateSpecimenColumns}
-                />
-              </aside>
-
-              {/* Área principal Análise Térmica */}
-              <div className="min-w-0 space-y-3.5">
-                {thermalWorkspace.activeSpecimen.result && (
-                  <ThermalResultsCards
-                    sampleName={thermalWorkspace.activeSpecimen.name}
-                    result={thermalWorkspace.activeSpecimen.result}
+                    className="hidden"
+                    onChange={(e) => {
+                      const selected = Array.from(e.target.files ?? []);
+                      if (selected.length > 0) {
+                        void handleKineticsFilesImport(selected);
+                      }
+                      e.target.value = '';
+                    }}
                   />
-                )}
 
-                <ThermalPlotSvg
-                  ref={thermalSvgRef}
-                  mode={thermalWorkspace.mode}
-                  series={thermalPlotSeries}
-                  options={thermalPlotOptions}
-                  onChangeOptions={setThermalPlotOptions}
-                  activeSampleName={thermalWorkspace.activeSpecimen.name}
-                />
+                  {/* Overlay translúcido global durante drag-and-drop */}
+                  {kineticsIsDragging && (
+                    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-blue-500 bg-blue-50/85 px-6 text-center backdrop-blur-[1px] dark:border-sky-400 dark:bg-sky-950/80">
+                      <Upload className="h-9 w-9 text-blue-600 dark:text-sky-300" />
+                      <p className="mt-2 text-sm font-semibold text-blue-900 dark:text-sky-100">
+                        {thermalKineticsWorkspace.mode === 'isoconversional'
+                          ? 'Solte os arquivos CSV/TXT para adicionar curvas (β)'
+                          : thermalKineticsWorkspace.hasData
+                            ? 'Solte o arquivo CSV/TXT para substituir os dados atuais'
+                            : thermalKineticsWorkspace.mode === 'kissinger'
+                              ? 'Solte o arquivo CSV/TXT (β, Tp) aqui'
+                              : 'Solte o arquivo CSV/TXT (Tempo × X ou Fluxo de Calor) aqui'}
+                      </p>
+                      <p className="mt-1 text-xs text-blue-700/90 dark:text-sky-300/90">
+                        Formatos aceitos: .csv, .txt, .tsv, .dat
+                      </p>
+                    </div>
+                  )}
 
-                {/* Abas inferiores de Análise Térmica */}
-                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
-                  <div
-                    role="tablist"
-                    aria-label="Ferramentas complementares de Análise Térmica"
-                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
-                  >
-                    {(
-                      [
-                        {
-                          id: 'events',
-                          label:
-                            thermalWorkspace.mode === 'tga'
-                              ? `Eventos & Diagnóstico (${thermalWorkspace.activeSpecimen.result?.tga?.steps.length ?? 0})`
-                              : `Eventos & Diagnóstico (${(thermalWorkspace.activeSpecimen.result?.dsc?.glassTransitions.length ?? 0) + (thermalWorkspace.activeSpecimen.result?.dsc?.peaks.length ?? 0)})`,
-                        },
-                        { id: 'export', label: 'Exportar' },
-                        { id: 'methodology', label: 'Metodologia & Normas' },
-                      ] as const
-                    ).map((tab) => {
-                      const active = thermalActiveTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setThermalActiveTab(tab.id)}
-                          className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
-                            active
-                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
-                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
-                          }`}
+                  {kineticsDropError && (
+                    <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+                      {kineticsDropError}
+                    </div>
+                  )}
+
+                  {thermalKineticsWorkspace.result ? (
+                    <>
+                      <KineticsResultsCards
+                        sampleName={thermalKineticsWorkspace.activeSampleName}
+                        result={thermalKineticsWorkspace.result}
+                      />
+
+                      <KineticsPlotSvg
+                        ref={thermalKineticsSvgRef}
+                        result={thermalKineticsWorkspace.result}
+                        options={kineticsPlotOptions}
+                        onChangeOptions={setKineticsPlotOptions}
+                        activeSampleName={
+                          thermalKineticsWorkspace.activeSampleName
+                        }
+                      />
+
+                      <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                        <div
+                          role="tablist"
+                          aria-label="Ferramentas complementares de Cinética Térmica"
+                          className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
                         >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                          {(
+                            [
+                              {
+                                id: 'details',
+                                label: `Resultados & Diagnóstico (${thermalKineticsWorkspace.result.warnings.length})`,
+                              },
+                              { id: 'export', label: 'Exportar' },
+                              {
+                                id: 'methodology',
+                                label: 'Metodologia & Normas',
+                              },
+                            ] as const
+                          ).map((tab) => {
+                            const active = kineticsActiveTab === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => setKineticsActiveTab(tab.id)}
+                                className={`relative cursor-pointer px-4 py-2.5 text-base font-semibold transition-colors ${
+                                  active
+                                    ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            );
+                          })}
+                        </div>
 
-                  <div className="p-4">
-                    {thermalActiveTab === 'events' && (
-                      <div className="space-y-4">
-                        {thermalWorkspace.activeSpecimen.result && (
-                          <ThermalEventsTable
+                        <div className="p-4">
+                          {kineticsActiveTab === 'details' && (
+                            <div className="space-y-4">
+                              <WarningsPanel
+                                warnings={[
+                                  ...thermalKineticsWorkspace.parseWarnings,
+                                  ...thermalKineticsWorkspace.result.warnings,
+                                ]}
+                              />
+                              <KineticsDataTable
+                                sampleName={
+                                  thermalKineticsWorkspace.activeSampleName
+                                }
+                                result={thermalKineticsWorkspace.result}
+                              />
+                            </div>
+                          )}
+
+                          {kineticsActiveTab === 'export' && (
+                            <KineticsExportPanel
+                              svgRef={thermalKineticsSvgRef}
+                              sampleName={
+                                thermalKineticsWorkspace.activeSampleName
+                              }
+                              result={thermalKineticsWorkspace.result}
+                              title={kineticsPlotOptions.title}
+                              onChangeTitle={(nextTitle) =>
+                                setKineticsPlotOptions((prev) => ({
+                                  ...prev,
+                                  title: nextTitle,
+                                }))
+                              }
+                            />
+                          )}
+
+                          {kineticsActiveTab === 'methodology' && (
+                            <MethodologyPanel methodology={thermalMethodology} />
+                          )}
+                        </div>
+                      </section>
+                    </>
+                  ) : (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => kineticsFileInputRef.current?.click()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          kineticsFileInputRef.current?.click();
+                        }
+                      }}
+                      className={`cursor-pointer rounded-lg border-2 border-dashed p-10 text-center transition-colors ${
+                        kineticsIsDragging
+                          ? 'border-blue-500 bg-blue-50/60 dark:border-sky-400 dark:bg-sky-950/30'
+                          : 'border-slate-300 bg-white hover:border-blue-400 hover:bg-slate-50/70 dark:border-slate-700 dark:bg-[#111827] dark:hover:border-sky-500/70 dark:hover:bg-[#1A2234]/50'
+                      }`}
+                    >
+                      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-sky-950/60 dark:text-sky-400">
+                        <Upload className="h-6 w-6" aria-hidden="true" />
+                      </div>
+                      <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-slate-100">
+                        Pronto para Análise de Cinética Térmica
+                      </h3>
+                      <p className="mx-auto mt-1.5 max-w-lg text-sm font-medium text-slate-700 dark:text-slate-200">
+                        {thermalKineticsWorkspace.mode === 'kissinger'
+                          ? 'Arraste um CSV/TXT (β, Tp) aqui ou clique para selecionar'
+                          : thermalKineticsWorkspace.mode === 'isoconversional'
+                            ? 'Arraste 3 ou mais arquivos CSV/TXT (um por taxa β) aqui ou clique para selecionar'
+                            : 'Arraste um CSV/TXT (Tempo × X ou Fluxo de Calor) aqui ou clique para selecionar'}
+                      </p>
+                      <p className="mx-auto mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
+                        Formatos suportados: .csv, .txt, .tsv, .dat — ou edite
+                        parâmetros diretamente no painel à esquerda.
+                      </p>
+                      <div className="mt-4 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const preset = getKineticsPresetsByMode(
+                              thermalKineticsWorkspace.mode,
+                            )[0];
+                            if (preset) {
+                              handleSelectThermalKineticsSample(preset);
+                            }
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/80 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-950/70"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Carregar preset calibrado
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : !thermalWorkspace.activeSpecimen ? (
+              <WelcomeLanding
+                techniqueId="thermal"
+                onFilesSelected={(files) => {
+                  void handleThermalFilesAdded(files);
+                }}
+                onSelectSample={handleSelectSample}
+                onSelectThermalSample={handleSelectThermalSample}
+                onSelectThermalKineticsSample={
+                  handleSelectThermalKineticsSample
+                }
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+                {/* Sidebar esquerda Análise Térmica (TGA / DSC) */}
+                <aside>
+                  <ThermalParamsPanel
+                    params={thermalWorkspace.activeSpecimen.params}
+                    onChangeParams={(nextParams) => {
+                      const prevMode =
+                        thermalWorkspace.activeSpecimen!.params.mode;
+                      if (nextParams.mode !== prevMode) {
+                        setThermalPlotOptions((prev) => ({
+                          ...prev,
+                          axisLimits: {
+                            ...prev.axisLimits,
+                            yMin: null,
+                            yMax: null,
+                          },
+                        }));
+                      }
+                      thermalWorkspace.updateSpecimenParams(
+                        thermalWorkspace.activeSpecimen!.id,
+                        nextParams,
+                      );
+                    }}
+                    onApplyToAll={
+                      thermalWorkspace.specimens.length >= 2
+                        ? () =>
+                            thermalWorkspace.applyParamsToAll(
+                              thermalWorkspace.activeSpecimen!.id,
+                            )
+                        : undefined
+                    }
+                    specimens={thermalWorkspace.specimens}
+                    activeSpecimen={thermalWorkspace.activeSpecimen}
+                    onSelectSpecimen={(id) =>
+                      thermalWorkspace.setActiveSpecimenId(id)
+                    }
+                    onAddFiles={(files) => {
+                      void handleThermalFilesAdded(files);
+                    }}
+                    onCycleColor={thermalWorkspace.cycleSpecimenColor}
+                    onRenameSpecimen={thermalWorkspace.renameSpecimen}
+                    onToggleVisible={thermalWorkspace.toggleSpecimenVisibility}
+                    onToggleIncludeInStats={
+                      thermalWorkspace.toggleSpecimenIncludeInStats
+                    }
+                    onRemoveSpecimen={thermalWorkspace.removeSpecimen}
+                    onClearAll={handleRequestNewSession}
+                    onRequestNewSession={handleRequestNewSession}
+                    onReplaceSpecimenFile={thermalWorkspace.replaceSpecimenFile}
+                    onChangeParseOptions={
+                      thermalWorkspace.updateSpecimenParseOptions
+                    }
+                    onChangeColumns={thermalWorkspace.updateSpecimenColumns}
+                  />
+                </aside>
+
+                {/* Área principal Análise Térmica */}
+                <div className="min-w-0 space-y-3.5">
+                  {thermalWorkspace.activeSpecimen.result && (
+                    <ThermalResultsCards
+                      sampleName={thermalWorkspace.activeSpecimen.name}
+                      result={thermalWorkspace.activeSpecimen.result}
+                    />
+                  )}
+
+                  <ThermalPlotSvg
+                    ref={thermalSvgRef}
+                    mode={thermalWorkspace.mode}
+                    series={thermalPlotSeries}
+                    options={thermalPlotOptions}
+                    onChangeOptions={setThermalPlotOptions}
+                    activeSampleName={thermalWorkspace.activeSpecimen.name}
+                  />
+
+                  {/* Abas inferiores de Análise Térmica */}
+                  <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                    <div
+                      role="tablist"
+                      aria-label="Ferramentas complementares de Análise Térmica"
+                      className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                    >
+                      {(
+                        [
+                          {
+                            id: 'events',
+                            label:
+                              thermalWorkspace.mode === 'tga'
+                                ? `Eventos & Diagnóstico (${thermalWorkspace.activeSpecimen.result?.tga?.steps.length ?? 0})`
+                                : `Eventos & Diagnóstico (${(thermalWorkspace.activeSpecimen.result?.dsc?.glassTransitions.length ?? 0) + (thermalWorkspace.activeSpecimen.result?.dsc?.peaks.length ?? 0)})`,
+                          },
+                          { id: 'export', label: 'Exportar' },
+                          { id: 'methodology', label: 'Metodologia & Normas' },
+                        ] as const
+                      ).map((tab) => {
+                        const active = thermalActiveTab === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setThermalActiveTab(tab.id)}
+                            className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
+                              active
+                                ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="p-4">
+                      {thermalActiveTab === 'events' && (
+                        <div className="space-y-4">
+                          {thermalWorkspace.activeSpecimen.result && (
+                            <ThermalEventsTable
+                              sampleName={thermalWorkspace.activeSpecimen.name}
+                              result={thermalWorkspace.activeSpecimen.result}
+                            />
+                          )}
+                          <WarningsPanel warnings={combinedThermalWarnings} />
+                        </div>
+                      )}
+
+                      {thermalActiveTab === 'export' &&
+                        (thermalWorkspace.activeSpecimen.result ? (
+                          <ThermalExportPanel
+                            svgRef={thermalSvgRef}
                             sampleName={thermalWorkspace.activeSpecimen.name}
                             result={thermalWorkspace.activeSpecimen.result}
+                            title={thermalPlotOptions.title}
+                            onChangeTitle={(nextTitle) =>
+                              setThermalPlotOptions((prev) => ({
+                                ...prev,
+                                title: nextTitle,
+                              }))
+                            }
                           />
-                        )}
-                        <WarningsPanel warnings={combinedThermalWarnings} />
-                      </div>
-                    )}
+                        ) : (
+                          <p className="text-sm text-slate-600 dark:text-slate-300">
+                            Corrija os erros de entrada/parâmetros da amostra
+                            ativa para habilitar a exportação.
+                          </p>
+                        ))}
 
-                    {thermalActiveTab === 'export' &&
-                      (thermalWorkspace.activeSpecimen.result ? (
-                        <ThermalExportPanel
-                          svgRef={thermalSvgRef}
-                          sampleName={thermalWorkspace.activeSpecimen.name}
-                          result={thermalWorkspace.activeSpecimen.result}
-                          title={thermalPlotOptions.title}
-                          onChangeTitle={(nextTitle) =>
-                            setThermalPlotOptions((prev) => ({
-                              ...prev,
-                              title: nextTitle,
-                            }))
-                          }
-                        />
-                      ) : (
-                        <p className="text-sm text-slate-600 dark:text-slate-300">
-                          Corrija os erros de entrada/parâmetros da amostra
-                          ativa para habilitar a exportação.
-                        </p>
-                      ))}
-
-                    {thermalActiveTab === 'methodology' && (
-                      <MethodologyPanel methodology={thermalMethodology} />
-                    )}
-                  </div>
-                </section>
+                      {thermalActiveTab === 'methodology' && (
+                        <MethodologyPanel methodology={thermalMethodology} />
+                      )}
+                    </div>
+                  </section>
+                </div>
               </div>
-            </div>
-          )
+            )}
+          </div>
         ) : isFtir ? (
           !ftirWorkspace.activeSpecimen ? (
             <WelcomeLanding

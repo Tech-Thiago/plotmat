@@ -54,16 +54,48 @@ export const THERMAL_METHODOLOGY: MethodologyDoc = {
       description:
         'Quando há cristalização a frio exotérmica (ΔH_cc) antes da fusão endotérmica principal (ΔH_m), sua entalpia é descontada para isolar a fração cristalina originalmente presente na amostra.',
     },
+    {
+      name: 'Cinética de Kissinger (ASTM E698)',
+      expressionText:
+        'ln(beta / Tp^2) = ln(A * R / Ea) - (Ea / R) * (1 / Tp)',
+      latex:
+        '\\ln\\left(\\frac{\\beta}{T_p^2}\\right) = \\ln\\left(\\frac{A R}{E_a}\\right) - \\frac{E_a}{R}\\cdot\\frac{1}{T_p}',
+      description:
+        'Determina a energia de ativação aparente Ea e o fator pré-exponencial A a partir do deslocamento da temperatura de pico Tp em função da taxa de aquecimento β (exige ≥ 3 taxas distintas).',
+    },
+    {
+      name: 'Métodos Isoconversionais Integrais — OFW (ASTM E1641) e KAS',
+      expressionText:
+        'OFW: ln(beta) = C1 - 1.0516 * (Ea / R) * (1 / T_alpha);   KAS: ln(beta / T_alpha^2) = C2 - (Ea / R) * (1 / T_alpha)',
+      latex:
+        '\\text{OFW: } \\ln(\\beta) = C_1 - 1{,}0516\\frac{E_a(\\alpha)}{R T_\\alpha}, \\qquad \\text{KAS: } \\ln\\left(\\frac{\\beta}{T_\\alpha^2}\\right) = C_2 - \\frac{E_a(\\alpha)}{R T_\\alpha}',
+      description:
+        'Métodos livres de modelo (model-free) que avaliam Ea em função do grau de conversão α. Variações expressivas de Ea(α) (CV > 10%) indicam cinética multietapa ou mudança de mecanismo.',
+    },
+    {
+      name: 'Cinética Isotérmica de Avrami / JMAK',
+      expressionText:
+        'X(t) = 1 - exp(-k * (t - t0)^n);   ln(-ln(1 - X)) = ln(k) + n * ln(t - t0);   t_1/2 = (ln(2) / k)^(1/n) + t0',
+      latex:
+        'X(t) = 1 - \\exp\\left[-k(t - t_0)^n\\right], \\qquad \\ln\\left[-\\ln(1 - X)\\right] = \\ln k + n\\ln(t - t_0)',
+      description:
+        'Modela a cristalização isotérmica e transformações de fase controladas por nucleação e crescimento, fornecendo o expoente geométrico n, a constante cinética k e o tempo de meia-transformação t_1/2.',
+    },
   ],
   units: {
     T: '°C (entrada aceita °C ou K)',
     'm(%)': '%',
     DTG: '%/°C',
     Φ: 'W/g (= mW/mg)',
-    β: '°C/min',
+    β: '°C/min ou K/s',
     ΔH: 'J/g',
     ΔCp: 'J/(g·°C)',
     Xc: '%',
+    Ea: 'kJ/mol (R = 8,314462618 J/(mol·K))',
+    A: 'min⁻¹ ou s⁻¹',
+    n: 'adimensional (expoente de Avrami)',
+    k: 'min⁻ⁿ ou s⁻ⁿ',
+    't_1/2': 'min ou s',
   },
   assumptions: [
     'Os experimentos são conduzidos em rampa de aquecimento linear com taxa β constante (padrão 10 °C/min para conversão entre temperatura e tempo no DSC).',
@@ -118,6 +150,26 @@ export const THERMAL_METHODOLOGY: MethodologyDoc = {
       appliedInPlotMat:
         'Conversão de convenções `exo_up`/`exo_down`, integração trapezoidal de ΔH, cálculo de ΔCp e fórmula de cristalinidade Xc% com desconto de ΔH_cc.',
     },
+    {
+      code: 'ASTM E698',
+      organization: 'ASTM International',
+      title:
+        'Standard Test Method for Kinetic Parameters for Thermally Unstable Materials Using Differential Scanning Calorimetry and the Flynn/Wall/Ozawa Method',
+      scope:
+        'Determinação da energia de ativação aparente Ea e do fator pré-exponencial A pelo deslocamento de temperatura de pico Tp com a taxa de aquecimento β (Kissinger).',
+      appliedInPlotMat:
+        'Regressão linear de ln(β/Tp²) vs 1/Tp em Cinética Térmica com diagnósticos de faixa de taxas (β_máx/β_mín ≥ 2) e linearidade (R² ≥ 0,98).',
+    },
+    {
+      code: 'ASTM E1641',
+      organization: 'ASTM International',
+      title:
+        'Standard Test Method for Decomposition Kinetics by Thermogravimetry Using the Ozawa/Flynn/Wall Method',
+      scope:
+        'Análise cinética isoconversional de decomposição térmica por TGA multi-taxa para determinação de Ea(α) via aproximação de Doyle.',
+      appliedInPlotMat:
+        'Cálculo simultâneo de Ea(α) pelos métodos OFW (fator 1,0516) e KAS em grade configurável de conversão α, com detecção automática de cinética multietapa.',
+    },
   ],
   bibliographicReferences: [
     {
@@ -140,6 +192,21 @@ export const THERMAL_METHODOLOGY: MethodologyDoc = {
         'SAVITZKY, A.; GOLAY, M. J. E. Smoothing and Differentiation of Data by Simplified Least Squares Procedures. Analytical Chemistry, v. 36, n. 8, p. 1627–1639, 1964.',
       note: 'Base matemática da derivação analítica suave utilizada na curva DTG e na derivada do fluxo de calor.',
     },
+    {
+      citation:
+        'KISSINGER, H. E. Reaction Kinetics in Differential Thermal Analysis. Analytical Chemistry, v. 29, n. 11, p. 1702–1706, 1957.',
+      note: 'Formulação original do método de Kissinger para energia de ativação a partir da temperatura de taxa máxima Tp.',
+    },
+    {
+      citation:
+        'VYAZOVKIN, S. et al. ICTAC Kinetics Committee recommendations for performing kinetic computations on thermal analysis data. Thermochimica Acta, v. 520, n. 1–2, p. 1–19, 2011.',
+      note: 'Diretrizes oficiais do ICTAC para métodos isoconversionais (OFW, KAS), diagnóstico de mecanismos multietapa e boas práticas em cinética térmica.',
+    },
+    {
+      citation:
+        'AVRAMI, M. Kinetics of Phase Change. I–III. Journal of Chemical Physics, v. 7–9, 1939–1941.',
+      note: 'Teoria cinética JMAK (Johnson–Mehl–Avrami–Kolmogorov) de nucleação e crescimento isotérmico em polímeros e metais.',
+    },
   ],
   references: [
     {
@@ -157,6 +224,14 @@ export const THERMAL_METHODOLOGY: MethodologyDoc = {
     {
       code: 'ISO 11357',
       title: 'Plásticos — Calorimetria Exploratória Diferencial (DSC)',
+    },
+    {
+      code: 'ASTM E698',
+      title: 'Cinética térmica pelo método de Kissinger',
+    },
+    {
+      code: 'ASTM E1641',
+      title: 'Cinética de decomposição isoconversional OFW por TGA',
     },
   ],
 };

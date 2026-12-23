@@ -82,3 +82,60 @@ export {
   type ThermalSmoothingParams,
   type ThermalTemperatureUnit,
 };
+
+// Cinética Térmica (Kissinger, Isoconversional OFW/KAS e Avrami/JMAK)
+export {
+  buildKineticsCsvMetadataHeader,
+  buildKineticsDetailsLatex,
+  buildKineticsDetailsTableData,
+  buildKineticsDetailsTsv,
+  buildKineticsMaterialsMethodsText,
+  buildKineticsProcessedCsv,
+  formatKineticsModeLabel,
+} from './kineticsAdapters.ts';
+export {
+  computeAvrami,
+  computeIsoconversional,
+  computeKissinger,
+} from './kineticsCompute.ts';
+export {
+  AVRAMI_PP_ISOTHERMAL_PRESET,
+  getKineticsPresetsByMode,
+  ISOCONVERSIONAL_TGA_PRESET,
+  KINETICS_SAMPLE_PRESETS,
+  KISSINGER_ASTM_E698_PRESET,
+  type KineticsSamplePreset,
+} from './kineticsPresets.ts';
+export {
+  defaultAvramiParams,
+  defaultIsoconversionalParams,
+  defaultKissingerParams,
+  GAS_CONSTANT_R,
+  KELVIN_OFFSET,
+  type AvramiCurvePoint,
+  type AvramiFractionInput,
+  type AvramiInput,
+  type AvramiParams,
+  type AvramiResult,
+  type AvramiTimeUnit,
+  type IsoconversionalAlphaResult,
+  type IsoconversionalCurveInput,
+  type IsoconversionalCurveProcessed,
+  type IsoconversionalInput,
+  type IsoconversionalLinePoint,
+  type IsoconversionalParams,
+  type IsoconversionalResult,
+  type IsoconversionalValueType,
+  type KineticsBetaUnit,
+  type KineticsMode,
+  type KineticsResult,
+  type KineticsTempUnit,
+  type KissingerInput,
+  type KissingerParams,
+  type KissingerPlotPoint,
+  type KissingerPointInput,
+  type KissingerResult,
+  type ResolvedAvramiParams,
+  type ResolvedIsoconversionalParams,
+  type ResolvedKissingerParams,
+} from './kineticsSchema.ts';
