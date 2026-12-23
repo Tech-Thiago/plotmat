@@ -14,6 +14,10 @@ import {
   type RamanSamplePreset,
 } from '../../modules/raman/index.ts';
 import {
+  RHEOLOGY_SAMPLE_PRESETS,
+  type RheologySamplePreset,
+} from '../../modules/rheology/index.ts';
+import {
   THERMAL_SAMPLE_PRESETS,
   type ThermalSamplePreset,
 } from '../../modules/thermal/index.ts';
@@ -46,6 +50,7 @@ export interface WelcomeLandingProps {
   onSelectThermalSample?: (preset: ThermalSamplePreset) => void;
   onSelectLuminescenceSample?: (preset: LuminescenceSamplePreset) => void;
   onSelectTmaDtaSample?: (preset: TmaDtaSamplePreset) => void;
+  onSelectRheologySample?: (preset: RheologySamplePreset) => void;
 }
 
 /**
@@ -66,6 +71,7 @@ export function WelcomeLanding({
   onSelectThermalSample,
   onSelectLuminescenceSample,
   onSelectTmaDtaSample,
+  onSelectRheologySample,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -76,6 +82,7 @@ export function WelcomeLanding({
   const isThermal = techniqueId === 'thermal';
   const isLuminescence = techniqueId === 'luminescence';
   const isTmaDta = techniqueId === 'tmadta';
+  const isRheology = techniqueId === 'rheology';
 
   const handleFileList = (fileList: FileList | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
@@ -110,7 +117,9 @@ export function WelcomeLanding({
                           ? 'Carregar dados de Espectroscopia de Luminescência'
                           : isTmaDta
                             ? 'Carregar curva de TMA / Dilatometria ou DTA'
-                            : 'Carregar ensaio experimental'}
+                            : isRheology
+                              ? 'Carregar ensaio de Reologia (Fluxo ou Oscilatório)'
+                              : 'Carregar ensaio experimental'}
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               {isUvVis
@@ -127,7 +136,9 @@ export function WelcomeLanding({
                           ? 'Importe espectros de emissão/excitação (λ × Intensidade), curvas de supressão Stern–Volmer ([Q] × F), decaimento de tempo de vida (t × I) ou curvas glow de termoluminescência (T × TL).'
                           : isTmaDta
                             ? 'Importe curvas de dilatometria/TMA (Temperatura × ΔL em µm/mm ou ΔL/L₀ em %/ppm) ou termogramas DTA (Temperatura × ΔT em °C, µV ou mV) para análise de CTE, T_g e eventos endo/exo.'
-                            : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
+                            : isRheology
+                              ? 'Importe curvas de fluxo/viscosidade (γ̇ × τ ou η) ou ensaios oscilatórios (ω, f, γ ou τ × G′ × G″) de reômetros Anton Paar, TA Instruments, Malvern, Haake ou planilhas.'
+                              : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -198,7 +209,48 @@ export function WelcomeLanding({
                 : 'md:grid-cols-2'
             }`}
           >
-            {isTmaDta ? (
+            {isRheology ? (
+              <>
+                {RHEOLOGY_SAMPLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onSelectRheologySample?.(preset)}
+                    className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                          <FileSpreadsheet
+                            className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                            aria-hidden="true"
+                          />
+                          {preset.name}
+                        </span>
+                        <ArrowRight
+                          className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                        {preset.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {preset.badges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                        >
+                          {badge}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                ))}
+              </>
+            ) : isTmaDta ? (
               <>
                 {TMADTA_SAMPLE_PRESETS.map((preset) => (
                   <button

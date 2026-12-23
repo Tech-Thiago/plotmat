@@ -19,6 +19,7 @@ const TECHNIQUE_SHORT_LABELS: Readonly<Record<string, string>> = {
   luminescence: 'Luminescência',
   thermal: 'TGA / DSC',
   tmadta: 'TMA / DTA',
+  rheology: 'Reologia',
 };
 
 function getTechniqueTabLabel(technique: TechniqueTabItem): string {

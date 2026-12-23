@@ -45,6 +45,10 @@ import {
   tmadtaMethodology,
   type TmaDtaSamplePreset,
 } from './modules/tmadta/index.ts';
+import {
+  rheologyMethodology,
+  type RheologySamplePreset,
+} from './modules/rheology/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import {
   uvvisMethodology,
@@ -60,6 +64,7 @@ import { useLuminescenceWorkspace } from './hooks/useLuminescenceWorkspace.ts';
 import { useRamanWorkspace } from './hooks/useRamanWorkspace.ts';
 import { useThermalWorkspace } from './hooks/useThermalWorkspace.ts';
 import { useTmaDtaWorkspace } from './hooks/useTmaDtaWorkspace.ts';
+import { useRheologyWorkspace } from './hooks/useRheologyWorkspace.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
@@ -116,6 +121,16 @@ import {
   type TmaDtaPlotDisplayOptions,
   type TmaDtaPlotSeriesEntry,
 } from './components/tmadta/index.ts';
+import {
+  DEFAULT_RHEOLOGY_PLOT_OPTIONS,
+  RheologyDataTable,
+  RheologyExportPanel,
+  RheologyParamsPanel,
+  RheologyPlotSvg,
+  RheologyResultsCards,
+  type RheologyPlotDisplayOptions,
+  type RheologyPlotSeriesEntry,
+} from './components/rheology/index.ts';
 import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
@@ -177,6 +192,7 @@ type FtirBottomTabId = 'bands' | 'export' | 'methodology';
 type RamanBottomTabId = 'peaks' | 'export' | 'methodology';
 type LuminescenceBottomTabId = 'details' | 'export' | 'methodology';
 type TmaDtaBottomTabId = 'details' | 'export' | 'methodology';
+type RheologyBottomTabId = 'details' | 'export' | 'methodology';
 type UvVisBottomTabId = 'details' | 'export' | 'methodology';
 type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
@@ -302,6 +318,7 @@ export function App() {
   const ramanSvgRef = useRef<SVGSVGElement>(null);
   const luminescenceSvgRef = useRef<SVGSVGElement>(null);
   const tmadtaSvgRef = useRef<SVGSVGElement>(null);
+  const rheologySvgRef = useRef<SVGSVGElement>(null);
   const thermalSvgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
@@ -310,6 +327,7 @@ export function App() {
   const ramanFilePickerRef = useRef<HTMLInputElement>(null);
   const luminescenceFilePickerRef = useRef<HTMLInputElement>(null);
   const tmadtaFilePickerRef = useRef<HTMLInputElement>(null);
+  const rheologyFilePickerRef = useRef<HTMLInputElement>(null);
 
   const workspace = useTensileWorkspace();
   const { specimens, activeSpecimen } = workspace;
@@ -377,6 +395,15 @@ export function App() {
   const [tmadtaActiveTab, setTmaDtaActiveTab] =
     useState<TmaDtaBottomTabId>('details');
 
+  const rheologyWorkspace = useRheologyWorkspace();
+  const [rheologyPlotOptions, setRheologyPlotOptions] =
+    useState<RheologyPlotDisplayOptions>(() => ({
+      ...DEFAULT_RHEOLOGY_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_RHEOLOGY_PLOT_OPTIONS.axisLimits },
+    }));
+  const [rheologyActiveTab, setRheologyActiveTab] =
+    useState<RheologyBottomTabId>('details');
+
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
   const isFtir = selectedTechniqueId === 'ftir';
@@ -384,6 +411,7 @@ export function App() {
   const isThermal = selectedTechniqueId === 'thermal';
   const isLuminescence = selectedTechniqueId === 'luminescence';
   const isTmaDta = selectedTechniqueId === 'tmadta';
+  const isRheology = selectedTechniqueId === 'rheology';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
     : isXrd
@@ -396,9 +424,11 @@ export function App() {
             ? luminescenceWorkspace.specimens.length
             : isTmaDta
               ? tmadtaWorkspace.specimens.length
-              : isThermal
-                ? thermalWorkspace.specimens.length
-                : specimens.length;
+              : isRheology
+                ? rheologyWorkspace.specimens.length
+                : isThermal
+                  ? thermalWorkspace.specimens.length
+                  : specimens.length;
 
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>(() => ({
     ...DEFAULT_TENSILE_DISPLAY_OPTIONS,
@@ -491,6 +521,17 @@ export function App() {
         axisLimits: { ...DEFAULT_TMADTA_PLOT_OPTIONS.axisLimits },
       });
       setTmaDtaActiveTab('details');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isRheology) {
+      rheologyWorkspace.clearAllSpecimens();
+      setRheologyPlotOptions({
+        ...DEFAULT_RHEOLOGY_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_RHEOLOGY_PLOT_OPTIONS.axisLimits },
+      });
+      setRheologyActiveTab('details');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -942,6 +983,65 @@ export function App() {
     return list;
   }, [tmadtaWorkspace.activeSpecimen]);
 
+  const handleRheologyFilesAdded = async (files: File[]) => {
+    const wasEmpty = rheologyWorkspace.specimens.length === 0;
+    const added = await rheologyWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setRheologyPlotOptions((prev) => ({
+        ...prev,
+        title:
+          added.length > 1
+            ? 'Reologia — Comparativo'
+            : first.name,
+        axisLimits: { ...DEFAULT_RHEOLOGY_PLOT_OPTIONS.axisLimits },
+      }));
+    }
+  };
+
+  const handleSelectRheologySample = (preset: RheologySamplePreset) => {
+    const created = rheologyWorkspace.loadSamplePreset(preset);
+    setRheologyPlotOptions((prev) => ({
+      ...prev,
+      title: created.name,
+      logX: true,
+      logY: true,
+      oscSecondaryOverlay: 'none',
+      axisLimits: { ...DEFAULT_RHEOLOGY_PLOT_OPTIONS.axisLimits },
+    }));
+    setRheologyActiveTab('details');
+  };
+
+  const rheologyPlotSeries: RheologyPlotSeriesEntry[] = useMemo(
+    () =>
+      rheologyWorkspace.specimens
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === rheologyWorkspace.activeSpecimen?.id,
+        })),
+    [rheologyWorkspace.specimens, rheologyWorkspace.activeSpecimen?.id],
+  );
+
+  const combinedRheologyWarnings = useMemo<AnalysisWarning[]>(() => {
+    const sp = rheologyWorkspace.activeSpecimen;
+    if (!sp) return [];
+    const list: AnalysisWarning[] = [...sp.parsedTable.warnings];
+    if (sp.result) list.push(...sp.result.warnings);
+    if (sp.computeError) {
+      list.push({
+        level: 'error',
+        code: 'COMPUTATION_ERROR',
+        message: sp.computeError,
+      });
+    }
+    return list;
+  }, [rheologyWorkspace.activeSpecimen]);
+
   const tensileResult = activeSpecimen?.result ?? null;
 
   const combinedWarnings = useMemo<AnalysisWarning[]>(() => {
@@ -1206,7 +1306,352 @@ export function App() {
 
       {/* Conteúdo principal */}
       <main key={selectedTechniqueId} className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
-        {isTmaDta ? (
+        {isRheology ? (
+          !rheologyWorkspace.activeSpecimen ? (
+            <WelcomeLanding
+              techniqueId="rheology"
+              onFilesSelected={(files) => {
+                void handleRheologyFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectRheologySample={handleSelectRheologySample}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={rheologyWorkspace.specimens}
+                  activeSpecimenId={rheologyWorkspace.activeSpecimen.id}
+                  onSelect={(id) => rheologyWorkspace.setActiveSpecimenId(id)}
+                  onAddFiles={(files) => {
+                    void handleRheologyFilesAdded(files);
+                  }}
+                  onCycleColor={rheologyWorkspace.cycleSpecimenColor}
+                  onRename={rheologyWorkspace.renameSpecimen}
+                  onToggleVisible={rheologyWorkspace.toggleSpecimenVisibility}
+                  onToggleIncludeInStats={
+                    rheologyWorkspace.toggleSpecimenIncludeInStats
+                  }
+                  onRemove={rheologyWorkspace.removeSpecimen}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <SidebarSection
+                  title="Arquivo & Mapeamento"
+                  badge={`${rheologyWorkspace.activeSpecimen.parsedTable.rowCount}×${rheologyWorkspace.activeSpecimen.parsedTable.columns.length}`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200/80 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-[#1A2234]/70">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {rheologyWorkspace.activeSpecimen.parsedTable.fileName}
+                        </div>
+                        <div className="tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {rheologyWorkspace.activeSpecimen.parsedTable.encoding} ·{' '}
+                          {(
+                            rheologyWorkspace.activeSpecimen.rawPreview
+                              .fileSizeBytes / 1024
+                          )
+                            .toFixed(1)
+                            .replace('.', ',')}{' '}
+                          KB
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => rheologyFilePickerRef.current?.click()}
+                          title="Substituir o arquivo desta amostra"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestNewSession}
+                          title="Voltar à tela inicial e exemplos"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          ref={rheologyFilePickerRef}
+                          type="file"
+                          accept={SCIENTIFIC_FILE_ACCEPT}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file && rheologyWorkspace.activeSpecimen) {
+                              const targetId = rheologyWorkspace.activeSpecimen.id;
+                              void readScientificFile(file).then((result) => {
+                                rheologyWorkspace.replaceSpecimenFile(
+                                  targetId,
+                                  result.fileName,
+                                  result.text,
+                                  {
+                                    detectedEncoding: result.detectedEncoding,
+                                    fileSizeBytes: result.fileSizeBytes,
+                                    warnings: result.warnings,
+                                  },
+                                );
+                              });
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <RawPreviewDrawer
+                      preview={rheologyWorkspace.activeSpecimen.rawPreview}
+                      overrides={rheologyWorkspace.activeSpecimen.parseOptions}
+                      onChangeOverrides={(next) =>
+                        rheologyWorkspace.updateSpecimenParseOptions(
+                          rheologyWorkspace.activeSpecimen!.id,
+                          next,
+                        )
+                      }
+                    />
+
+                    {rheologyWorkspace.activeSpecimen.parsedTable.columns.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <label className="block">
+                            <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                              {rheologyWorkspace.activeSpecimen.params.mode === 'flow'
+                                ? 'Eixo X (γ̇)'
+                                : rheologyWorkspace.activeSpecimen.params.oscillatorySubtype ===
+                                    'frequency_sweep'
+                                  ? 'Eixo X (ω / f)'
+                                  : 'Eixo X (γ / τ)'}
+                            </span>
+                            <AppSelect
+                              value={rheologyWorkspace.activeSpecimen.xColIndex}
+                              onChange={(e) =>
+                                rheologyWorkspace.updateSpecimenColumns(
+                                  rheologyWorkspace.activeSpecimen!.id,
+                                  Number(e.target.value),
+                                  rheologyWorkspace.activeSpecimen!.yColIndex,
+                                  rheologyWorkspace.activeSpecimen!.y2ColIndex,
+                                )
+                              }
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                            >
+                              {rheologyWorkspace.activeSpecimen.parsedTable.columns.map(
+                                (col) => (
+                                  <option key={col.index} value={col.index}>
+                                    {col.name}
+                                    {col.unit ? ` (${col.unit})` : ''}
+                                  </option>
+                                ),
+                              )}
+                            </AppSelect>
+                          </label>
+
+                          <label className="block">
+                            <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                              {rheologyWorkspace.activeSpecimen.params.mode === 'flow'
+                                ? rheologyWorkspace.activeSpecimen.params.flowInputType ===
+                                  'viscosity'
+                                  ? 'Eixo Y (η)'
+                                  : 'Eixo Y (τ)'
+                                : 'Módulo G′'}
+                            </span>
+                            <AppSelect
+                              value={rheologyWorkspace.activeSpecimen.yColIndex}
+                              onChange={(e) =>
+                                rheologyWorkspace.updateSpecimenColumns(
+                                  rheologyWorkspace.activeSpecimen!.id,
+                                  rheologyWorkspace.activeSpecimen!.xColIndex,
+                                  Number(e.target.value),
+                                  rheologyWorkspace.activeSpecimen!.y2ColIndex,
+                                )
+                              }
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                            >
+                              {rheologyWorkspace.activeSpecimen.parsedTable.columns.map(
+                                (col) => (
+                                  <option key={col.index} value={col.index}>
+                                    {col.name}
+                                    {col.unit ? ` (${col.unit})` : ''}
+                                  </option>
+                                ),
+                              )}
+                            </AppSelect>
+                          </label>
+                        </div>
+
+                        {rheologyWorkspace.activeSpecimen.params.mode === 'oscillatory' && (
+                          <label className="block">
+                            <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                              Módulo de Perda (G″)
+                            </span>
+                            <AppSelect
+                              value={rheologyWorkspace.activeSpecimen.y2ColIndex}
+                              onChange={(e) =>
+                                rheologyWorkspace.updateSpecimenColumns(
+                                  rheologyWorkspace.activeSpecimen!.id,
+                                  rheologyWorkspace.activeSpecimen!.xColIndex,
+                                  rheologyWorkspace.activeSpecimen!.yColIndex,
+                                  Number(e.target.value),
+                                )
+                              }
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs leading-snug text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-100 dark:focus:border-sky-400"
+                            >
+                              {rheologyWorkspace.activeSpecimen.parsedTable.columns.map(
+                                (col) => (
+                                  <option key={col.index} value={col.index}>
+                                    {col.name}
+                                    {col.unit ? ` (${col.unit})` : ''}
+                                  </option>
+                                ),
+                              )}
+                            </AppSelect>
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </SidebarSection>
+
+                <RheologyParamsPanel
+                  params={rheologyWorkspace.activeSpecimen.params}
+                  onChangeParams={(nextParams) => {
+                    const prev = rheologyWorkspace.activeSpecimen!.params;
+                    if (nextParams.mode !== prev.mode) {
+                      setRheologyPlotOptions((p) => ({
+                        ...p,
+                        oscSecondaryOverlay: 'none',
+                        axisLimits: {
+                          xMin: null,
+                          xMax: null,
+                          yMin: null,
+                          yMax: null,
+                        },
+                      }));
+                    }
+                    rheologyWorkspace.updateSpecimenParams(
+                      rheologyWorkspace.activeSpecimen!.id,
+                      nextParams,
+                    );
+                  }}
+                  onApplyToAll={
+                    rheologyWorkspace.specimens.length >= 2
+                      ? () =>
+                          rheologyWorkspace.applyParamsToAll(
+                            rheologyWorkspace.activeSpecimen!.id,
+                          )
+                      : undefined
+                  }
+                />
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                {rheologyWorkspace.activeSpecimen.result && (
+                  <RheologyResultsCards
+                    sampleName={rheologyWorkspace.activeSpecimen.name}
+                    result={rheologyWorkspace.activeSpecimen.result}
+                  />
+                )}
+
+                <RheologyPlotSvg
+                  ref={rheologySvgRef}
+                  series={rheologyPlotSeries}
+                  options={rheologyPlotOptions}
+                  onChangeOptions={setRheologyPlotOptions}
+                  activeSampleName={rheologyWorkspace.activeSpecimen.name}
+                />
+
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Reologia"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        {
+                          id: 'details',
+                          label:
+                            rheologyWorkspace.activeSpecimen.params.mode === 'flow'
+                              ? 'Modelos & Diagnóstico'
+                              : 'Viscoelasticidade & Diagnóstico',
+                        },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = rheologyActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setRheologyActiveTab(tab.id)}
+                          className={`relative px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {rheologyActiveTab === 'details' && (
+                      <div className="space-y-4">
+                        {rheologyWorkspace.activeSpecimen.result && (
+                          <RheologyDataTable
+                            sampleName={rheologyWorkspace.activeSpecimen.name}
+                            result={rheologyWorkspace.activeSpecimen.result}
+                            onSelectFlowModel={(modelId) => {
+                              const active = rheologyWorkspace.activeSpecimen;
+                              if (!active) return;
+                              rheologyWorkspace.updateSpecimenParams(active.id, {
+                                ...active.params,
+                                model: modelId,
+                              });
+                            }}
+                          />
+                        )}
+                        <WarningsPanel warnings={combinedRheologyWarnings} />
+                      </div>
+                    )}
+
+                    {rheologyActiveTab === 'export' &&
+                      (rheologyWorkspace.activeSpecimen.result ? (
+                        <RheologyExportPanel
+                          svgRef={rheologySvgRef}
+                          sampleName={rheologyWorkspace.activeSpecimen.name}
+                          result={rheologyWorkspace.activeSpecimen.result}
+                          title={rheologyPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setRheologyPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os erros de entrada/parâmetros da amostra ativa para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {rheologyActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={rheologyMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isTmaDta ? (
           !tmadtaWorkspace.activeSpecimen ? (
             <WelcomeLanding
               techniqueId="tmadta"
