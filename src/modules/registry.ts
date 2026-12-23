@@ -7,6 +7,7 @@ import { rheologyModule } from './rheology/index.ts';
 import { tensileModule } from './tensile/index.ts';
 import { thermalModule } from './thermal/index.ts';
 import { tmadtaModule } from './tmadta/index.ts';
+import { tribologyModule } from './tribology/index.ts';
 import { uvvisModule } from './uvvis/index.ts';
 import { viscometryModule } from './viscometry/index.ts';
 import { xrdModule } from './xrd/index.ts';
@@ -75,6 +76,7 @@ export const techniqueRegistry = createTechniqueRegistry([
   rheologyModule,
   viscometryModule,
   eprModule,
+  tribologyModule,
 ]);
 
 /**

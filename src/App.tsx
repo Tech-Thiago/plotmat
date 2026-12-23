@@ -59,6 +59,11 @@ import {
   type EprComparisonItem,
   type EprSamplePreset,
 } from './modules/epr/index.ts';
+import {
+  tribologyMethodology,
+  type TribologyComparisonEntry,
+  type TribologySamplePreset,
+} from './modules/tribology/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import {
   uvvisMethodology,
@@ -77,6 +82,7 @@ import { useTmaDtaWorkspace } from './hooks/useTmaDtaWorkspace.ts';
 import { useRheologyWorkspace } from './hooks/useRheologyWorkspace.ts';
 import { useViscometryWorkspace } from './hooks/useViscometryWorkspace.ts';
 import { useEprWorkspace } from './hooks/useEprWorkspace.ts';
+import { useTribologyWorkspace } from './hooks/useTribologyWorkspace.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
@@ -164,6 +170,16 @@ import {
   type EprPlotSeriesEntry,
 } from './components/epr/index.ts';
 import {
+  DEFAULT_TRIBOLOGY_PLOT_OPTIONS,
+  TribologyDataTable,
+  TribologyExportPanel,
+  TribologyParamsPanel,
+  TribologyPlotSvg,
+  TribologyResultsCards,
+  type TribologyPlotDisplayOptions,
+  type TribologyPlotSeriesEntry,
+} from './components/tribology/index.ts';
+import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
   type PublicationPlotConfig as ExportFigureConfig,
@@ -227,6 +243,7 @@ type TmaDtaBottomTabId = 'details' | 'export' | 'methodology';
 type RheologyBottomTabId = 'details' | 'export' | 'methodology';
 type ViscometryBottomTabId = 'details' | 'export' | 'methodology';
 type EprBottomTabId = 'details' | 'export' | 'methodology';
+type TribologyBottomTabId = 'details' | 'export' | 'methodology';
 type UvVisBottomTabId = 'details' | 'export' | 'methodology';
 type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
@@ -355,6 +372,7 @@ export function App() {
   const rheologySvgRef = useRef<SVGSVGElement>(null);
   const viscometrySvgRef = useRef<SVGSVGElement>(null);
   const eprSvgRef = useRef<SVGSVGElement>(null);
+  const tribologySvgRef = useRef<SVGSVGElement>(null);
   const thermalSvgRef = useRef<SVGSVGElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const uvvisFilePickerRef = useRef<HTMLInputElement>(null);
@@ -458,6 +476,15 @@ export function App() {
     }));
   const [eprActiveTab, setEprActiveTab] = useState<EprBottomTabId>('details');
 
+  const tribologyWorkspace = useTribologyWorkspace();
+  const [tribologyPlotOptions, setTribologyPlotOptions] =
+    useState<TribologyPlotDisplayOptions>(() => ({
+      ...DEFAULT_TRIBOLOGY_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_TRIBOLOGY_PLOT_OPTIONS.axisLimits },
+    }));
+  const [tribologyActiveTab, setTribologyActiveTab] =
+    useState<TribologyBottomTabId>('details');
+
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
   const isFtir = selectedTechniqueId === 'ftir';
@@ -468,6 +495,7 @@ export function App() {
   const isRheology = selectedTechniqueId === 'rheology';
   const isViscometry = selectedTechniqueId === 'viscometry';
   const isEpr = selectedTechniqueId === 'epr';
+  const isTribology = selectedTechniqueId === 'tribology';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
     : isXrd
@@ -486,9 +514,11 @@ export function App() {
                   ? viscometryWorkspace.samples.length
                   : isEpr
                     ? eprWorkspace.specimens.length
-                    : isThermal
-                      ? thermalWorkspace.specimens.length
-                      : specimens.length;
+                    : isTribology
+                      ? tribologyWorkspace.samples.length
+                      : isThermal
+                        ? thermalWorkspace.specimens.length
+                        : specimens.length;
 
   const [displayOptions, setDisplayOptions] = useState<PlotDisplayOptions>(() => ({
     ...DEFAULT_TENSILE_DISPLAY_OPTIONS,
@@ -614,6 +644,17 @@ export function App() {
         axisLimits: { ...DEFAULT_EPR_PLOT_OPTIONS.axisLimits },
       });
       setEprActiveTab('details');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isTribology) {
+      tribologyWorkspace.clearAllSamples();
+      setTribologyPlotOptions({
+        ...DEFAULT_TRIBOLOGY_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_TRIBOLOGY_PLOT_OPTIONS.axisLimits },
+      });
+      setTribologyActiveTab('details');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -1164,6 +1205,60 @@ export function App() {
           result: s.result!,
         })),
     [viscometryWorkspace.samples],
+  );
+
+  const handleTribologyFilesAdded = async (files: File[]) => {
+    const wasEmpty = tribologyWorkspace.samples.length === 0;
+    const added = await tribologyWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setTribologyPlotOptions((prev) => ({
+        ...prev,
+        title:
+          added.length > 1
+            ? 'Tribologia & Usinagem — Comparativo'
+            : first.name,
+        axisLimits: { ...DEFAULT_TRIBOLOGY_PLOT_OPTIONS.axisLimits },
+      }));
+      setTribologyActiveTab('details');
+    }
+  };
+
+  const handleSelectTribologySample = (preset: TribologySamplePreset) => {
+    const created = tribologyWorkspace.loadSamplePreset(preset);
+    setTribologyPlotOptions((prev) => ({
+      ...prev,
+      taylorScale: 'log_log',
+      title: created[0]?.name ?? preset.name,
+      axisLimits: { ...DEFAULT_TRIBOLOGY_PLOT_OPTIONS.axisLimits },
+    }));
+    setTribologyActiveTab('details');
+  };
+
+  const tribologyPlotSeries: TribologyPlotSeriesEntry[] = useMemo(
+    () =>
+      tribologyWorkspace.samples
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          result: s.result!,
+          isActive: s.id === tribologyWorkspace.activeSample?.id,
+        })),
+    [tribologyWorkspace.samples, tribologyWorkspace.activeSample?.id],
+  );
+
+  const tribologyComparisonEntries: TribologyComparisonEntry[] = useMemo(
+    () =>
+      tribologyWorkspace.samples
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          sampleName: s.name,
+          result: s.result!,
+        })),
+    [tribologyWorkspace.samples],
   );
 
   const combinedRheologyWarnings = useMemo<AnalysisWarning[]>(() => {
@@ -2285,6 +2380,176 @@ export function App() {
 
                     {viscometryActiveTab === 'methodology' && (
                       <MethodologyPanel methodology={viscometryMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isTribology ? (
+          !tribologyWorkspace.activeSample ? (
+            <WelcomeLanding
+              techniqueId="tribology"
+              onFilesSelected={(files) => {
+                void handleTribologyFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectTribologySample={handleSelectTribologySample}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={tribologyWorkspace.samples.map((s) => ({
+                    id: s.id,
+                    name: s.name,
+                    fileName: s.fileName,
+                    color: s.color,
+                    visible: s.visible,
+                    includeInStats: true,
+                  }))}
+                  activeSpecimenId={tribologyWorkspace.activeSample.id}
+                  onSelect={(id) => tribologyWorkspace.setActiveSampleId(id)}
+                  onAddFiles={(files) => {
+                    void handleTribologyFilesAdded(files);
+                  }}
+                  onCycleColor={tribologyWorkspace.cycleSampleColor}
+                  onRename={tribologyWorkspace.renameSample}
+                  onToggleVisible={tribologyWorkspace.toggleSampleVisibility}
+                  onToggleIncludeInStats={() => {}}
+                  onRemove={tribologyWorkspace.removeSample}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <TribologyParamsPanel
+                  params={tribologyWorkspace.activeSample.params}
+                  onChangeParams={(nextParams) =>
+                    tribologyWorkspace.updateSampleParams(
+                      tribologyWorkspace.activeSample!.id,
+                      nextParams,
+                    )
+                  }
+                  parsedTable={tribologyWorkspace.activeSample.parsedTable}
+                  hasRawText={tribologyWorkspace.activeSample.rawText !== null}
+                  xColIndex={tribologyWorkspace.activeSample.xColIndex}
+                  yColIndex={tribologyWorkspace.activeSample.yColIndex}
+                  onChangeColumns={(nx, ny) =>
+                    tribologyWorkspace.updateSampleColumns(
+                      tribologyWorkspace.activeSample!.id,
+                      nx,
+                      ny,
+                    )
+                  }
+                  delimiterOverride={
+                    tribologyWorkspace.activeSample.delimiterOverride
+                  }
+                  decimalOverride={
+                    tribologyWorkspace.activeSample.decimalOverride
+                  }
+                  onChangeParseOverrides={(delim, dec) =>
+                    tribologyWorkspace.updateSampleParseOverrides(
+                      tribologyWorkspace.activeSample!.id,
+                      delim,
+                      dec,
+                    )
+                  }
+                />
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                {tribologyWorkspace.activeSample.result ? (
+                  <TribologyResultsCards
+                    sampleName={tribologyWorkspace.activeSample.name}
+                    result={tribologyWorkspace.activeSample.result}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200">
+                    {tribologyWorkspace.activeSample.computeError ??
+                      'Não foi possível processar esta amostra.'}
+                  </div>
+                )}
+
+                {tribologyPlotSeries.length > 0 && (
+                  <TribologyPlotSvg
+                    ref={tribologySvgRef}
+                    series={tribologyPlotSeries}
+                    options={tribologyPlotOptions}
+                    onChangeOptions={setTribologyPlotOptions}
+                    activeSampleName={tribologyWorkspace.activeSample.name}
+                  />
+                )}
+
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Tribologia & Usinagem"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        { id: 'details', label: 'Resultados & Diagnóstico' },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = tribologyActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setTribologyActiveTab(tab.id)}
+                          className={`relative cursor-pointer px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {tribologyActiveTab === 'details' &&
+                      (tribologyWorkspace.activeSample.result ? (
+                        <TribologyDataTable
+                          sampleName={tribologyWorkspace.activeSample.name}
+                          result={tribologyWorkspace.activeSample.result}
+                          comparisonEntries={tribologyComparisonEntries}
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          {tribologyWorkspace.activeSample.computeError ??
+                            'Corrija os dados de entrada para visualizar o diagnóstico.'}
+                        </p>
+                      ))}
+
+                    {tribologyActiveTab === 'export' &&
+                      (tribologyWorkspace.activeSample.result ? (
+                        <TribologyExportPanel
+                          svgRef={tribologySvgRef}
+                          sampleName={tribologyWorkspace.activeSample.name}
+                          result={tribologyWorkspace.activeSample.result}
+                          comparisonEntries={tribologyComparisonEntries}
+                          title={tribologyPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setTribologyPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os dados de entrada para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {tribologyActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={tribologyMethodology} />
                     )}
                   </div>
                 </section>

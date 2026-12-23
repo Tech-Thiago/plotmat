@@ -22,6 +22,7 @@ const TECHNIQUE_SHORT_LABELS: Readonly<Record<string, string>> = {
   rheology: 'Reologia',
   viscometry: 'Viscosimetria',
   epr: 'RPE / EPR',
+  tribology: 'Tribologia',
 };
 
 function getTechniqueTabLabel(technique: TechniqueTabItem): string {
