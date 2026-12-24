@@ -11,6 +11,7 @@ import { tribologyModule } from './tribology/index.ts';
 import { uvvisModule } from './uvvis/index.ts';
 import { viscometryModule } from './viscometry/index.ts';
 import { xrdModule } from './xrd/index.ts';
+import { xyfitModule } from './xyfit/index.ts';
 
 /**
  * Interface do registro central de técnicas experimentais disponíveis na plataforma.
@@ -77,6 +78,7 @@ export const techniqueRegistry = createTechniqueRegistry([
   viscometryModule,
   eprModule,
   tribologyModule,
+  xyfitModule,
 ]);
 
 /**

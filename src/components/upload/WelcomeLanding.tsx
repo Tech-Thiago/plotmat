@@ -47,6 +47,10 @@ import {
   XRD_SAMPLE_PRESETS,
   type XrdSamplePreset,
 } from '../../modules/xrd/index.ts';
+import {
+  XYFIT_SAMPLE_PRESETS,
+  type XyFitSamplePreset,
+} from '../../modules/xyfit/index.ts';
 import { SAMPLE_DATASETS, type SampleDatasetPreset } from './sampleDatasets.ts';
 
 export interface WelcomeLandingProps {
@@ -69,6 +73,7 @@ export interface WelcomeLandingProps {
   onSelectViscometrySample?: (preset: ViscometrySamplePreset) => void;
   onSelectEprSample?: (preset: EprSamplePreset) => void;
   onSelectTribologySample?: (preset: TribologySamplePreset) => void;
+  onSelectXyFitSample?: (preset: XyFitSamplePreset) => void;
 }
 
 /**
@@ -94,6 +99,7 @@ export function WelcomeLanding({
   onSelectViscometrySample,
   onSelectEprSample,
   onSelectTribologySample,
+  onSelectXyFitSample,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -108,6 +114,7 @@ export function WelcomeLanding({
   const isViscometry = techniqueId === 'viscometry';
   const isEpr = techniqueId === 'epr';
   const isTribology = techniqueId === 'tribology';
+  const isXyFit = techniqueId === 'xyfit';
 
   const handleFileList = (fileList: FileList | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
@@ -150,7 +157,9 @@ export function WelcomeLanding({
                                   ? 'Carregar espectro de Ressonância Paramagnética Eletrônica (CW-EPR / RPE)'
                                   : isTribology
                                     ? 'Carregar ensaio de Tribologia & Usinagem (ASTM G99 · ISO 3685)'
-                                    : 'Carregar ensaio experimental'}
+                                    : isXyFit
+                                      ? 'Ajuste Geral XY (OLS / WLS) & Incerteza — ISO GUM'
+                                      : 'Carregar ensaio experimental'}
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               {isUvVis
@@ -175,7 +184,9 @@ export function WelcomeLanding({
                                   ? 'Importe espectros CW-EPR (Campo Magnético em mT, G ou T × 1ª Derivada dχ″/dB ou Absorção χ″) de espectrômetros Bruker EMX/ELEXSYS, JEOL, Magnettech ou planilhas.'
                                   : isTribology
                                     ? 'Importe curvas de atrito pino-sobre-disco (Distância/Tempo × μ ou F_t — ASTM G99), dados de vida de ferramenta de Taylor (V_c × T — ISO 3685) ou curvas de desgaste de flanco V_B(t).'
-                                    : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
+                                    : isXyFit
+                                      ? 'Importe tabelas CSV/TXT com colunas X, Y e incertezas opcionais σ_y e σ_x para regressão ponderada (OLS/WLS), ou selecione um dos 4 exemplos calibrados de Ajuste XY, Balanço ISO GUM (JCGM 100:2008) e Propagação Analítica.'
+                                      : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -246,7 +257,58 @@ export function WelcomeLanding({
                 : 'md:grid-cols-2'
             }`}
           >
-            {isTribology ? (
+            {isXyFit ? (
+              <>
+                {XYFIT_SAMPLE_PRESETS.map((preset) => {
+                  const badges =
+                    preset.params.mode === 'regression'
+                      ? preset.params.model === 'poly2'
+                        ? ['WLS Quadrático', 'χ²_red ≈ 0,88', 'Resíduos z_i']
+                        : ['WLS Linear', 'χ²_red ≈ 0,96', 'R²w ≈ 0,9998']
+                      : preset.params.mode === 'gum_budget'
+                        ? ['JCGM 100:2008', 'Tipo A + B', 'ν_eff ≈ 256']
+                        : ['ISO GUM', '∂Y/∂Xᵢ', 'ρ = 7,81 g/cm³'];
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSelectXyFitSample?.(preset)}
+                      className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                            <FileSpreadsheet
+                              className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                              aria-hidden="true"
+                            />
+                            {preset.name}
+                          </span>
+                          <ArrowRight
+                            className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                          {preset.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {badges.map((badge) => (
+                          <span
+                            key={badge}
+                            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                          >
+                            {badge}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
+            ) : isTribology ? (
               <>
                 {TRIBOLOGY_SAMPLE_PRESETS.map((preset) => {
                   const badges =
