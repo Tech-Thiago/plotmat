@@ -29,8 +29,14 @@ function fmtLocale(
 
 function fmtDofPt(dof: number): string {
   if (!Number.isFinite(dof)) return '∞';
-  if (dof >= 1000) return '> 1000';
+  if (dof > 1000) return '> 1000';
   return dof.toFixed(1).replace('.', ',');
+}
+
+function fmtDofExprPt(dof: number): string {
+  if (!Number.isFinite(dof)) return 'ν_eff = ∞';
+  if (dof > 1000) return 'ν_eff > 1000';
+  return `ν_eff = ${dof.toFixed(1).replace('.', ',')}`;
 }
 
 function fmtConfPct(p: number): string {
@@ -313,7 +319,7 @@ export function buildXyFitDetailsTableData(
       alignments: ['l', 'c', 'l', 'r', 'r', 'r'],
       rows,
       notes: [
-        `Resultado: ${g.measurandSymbol} = ${fmtPt(g.bestEstimate, 4)} ± ${fmtPt(g.expandedUncertainty, 4)}${g.unit ? ` ${g.unit}` : ''} (p = ${fmtConfPct(g.confidenceLevel)}, k = ${fmtPt(g.coverageFactorK, 3)}, ν_eff = ${fmtDofPt(g.effectiveDof)}).`,
+        `Resultado: ${g.measurandSymbol} = ${fmtPt(g.bestEstimate, 4)} ± ${fmtPt(g.expandedUncertainty, 4)}${g.unit ? ` ${g.unit}` : ''} (p = ${fmtConfPct(g.confidenceLevel)}, k = ${fmtPt(g.coverageFactorK, 3)}, ${fmtDofExprPt(g.effectiveDof)}).`,
         `Incerteza padrão combinada: u_c = ${fmtPt(g.combinedUncertainty, 5)}${g.unit ? ` ${g.unit}` : ''}.`,
       ],
     };
@@ -563,7 +569,7 @@ export function buildXyFitMaterialsMethodsText(
       ? ` A fonte dominante foi "${g.dominantSourceName}" (${fmtPt(g.dominantSourceSharePct, 1)}% da variância combinada).`
       : '';
 
-    return `A incerteza de medição de ${g.measurandName} (${g.measurandSymbol}) para "${sampleName}" foi avaliada conforme o Guia para a Expressão da Incerteza de Medição (JCGM 100:2008 / ISO GUM), combinando ${typeAPhrase} com ${typeBCount} fonte(s) de incerteza Tipo B em quadratura. Obteve-se incerteza padrão combinada u_c = ${fmtPt(g.combinedUncertainty, 5)}${uStr} e graus de liberdade efetivos ν_eff = ${fmtDofPt(g.effectiveDof)} pela fórmula de Welch–Satterthwaite. Aplicando o fator de abrangência k = ${fmtPt(g.coverageFactorK, 3)} para nível de confiança de ${fmtConfPct(g.confidenceLevel)}, o resultado final foi expresso como ${g.measurandSymbol} = ${fmtPt(g.bestEstimate, 4)} ± ${fmtPt(g.expandedUncertainty, 4)}${uStr}.${dominantPhrase}`;
+    return `A incerteza de medição de ${g.measurandName} (${g.measurandSymbol}) para "${sampleName}" foi avaliada conforme o Guia para a Expressão da Incerteza de Medição (JCGM 100:2008 / ISO GUM), combinando ${typeAPhrase} com ${typeBCount} fonte(s) de incerteza Tipo B em quadratura. Obteve-se incerteza padrão combinada u_c = ${fmtPt(g.combinedUncertainty, 5)}${uStr} e graus de liberdade efetivos ${fmtDofExprPt(g.effectiveDof)} pela fórmula de Welch–Satterthwaite. Aplicando o fator de abrangência k = ${fmtPt(g.coverageFactorK, 3)} para nível de confiança de ${fmtConfPct(g.confidenceLevel)}, o resultado final foi expresso como ${g.measurandSymbol} = ${fmtPt(g.bestEstimate, 4)} ± ${fmtPt(g.expandedUncertainty, 4)}${uStr}.${dominantPhrase}`;
   }
 
   const pr = result.propagation!;
@@ -579,5 +585,5 @@ export function buildXyFitMaterialsMethodsText(
     ? ` A variável com maior contribuição na variância propagada foi ${pr.dominantVariableSymbol} (${fmtPt(pr.dominantVariableSharePct, 1)}%).`
     : '';
 
-  return `A grandeza ${pr.outputName} (${pr.outputSymbol}) referente a "${sampleName}" foi determinada segundo o modelo ${pr.formulaText}, com propagação analítica de incertezas via coeficientes de sensibilidade exatos (c_i = ∂Y/∂X_i) conforme o JCGM 100:2008 (ISO GUM). A partir das ${pr.sensitivityRows.length} variáveis de entrada, obteve-se ${pr.outputSymbol} = ${fmtPt(pr.outputValue, 4)}${uOut} com incerteza padrão combinada u_c = ${fmtPt(pr.combinedUncertainty, 4)}${uOut}${relPhrase}. Considerando graus de liberdade efetivos ν_eff = ${fmtDofPt(pr.effectiveDof)} e fator de abrangência k = ${fmtPt(pr.coverageFactorK, 3)} (${fmtConfPct(pr.confidenceLevel)}), a incerteza expandida resultou em U = ${fmtPt(pr.expandedUncertainty, 4)}${uOut}.${domPhrase}`;
+  return `A grandeza ${pr.outputName} (${pr.outputSymbol}) referente a "${sampleName}" foi determinada segundo o modelo ${pr.formulaText}, com propagação analítica de incertezas via coeficientes de sensibilidade exatos (c_i = ∂Y/∂X_i) conforme o JCGM 100:2008 (ISO GUM). A partir das ${pr.sensitivityRows.length} variáveis de entrada, obteve-se ${pr.outputSymbol} = ${fmtPt(pr.outputValue, 4)}${uOut} com incerteza padrão combinada u_c = ${fmtPt(pr.combinedUncertainty, 4)}${uOut}${relPhrase}. Considerando graus de liberdade efetivos ${fmtDofExprPt(pr.effectiveDof)} e fator de abrangência k = ${fmtPt(pr.coverageFactorK, 3)} (${fmtConfPct(pr.confidenceLevel)}), a incerteza expandida resultou em U = ${fmtPt(pr.expandedUncertainty, 4)}${uOut}.${domPhrase}`;
 }

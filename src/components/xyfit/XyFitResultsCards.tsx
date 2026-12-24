@@ -17,10 +17,10 @@ function fmtConfPct(p: number): string {
   return (p * 100).toFixed(p === 0.9545 ? 2 : 0).replace('.', ',') + '%';
 }
 
-function fmtDof(dof: number): string {
-  if (!Number.isFinite(dof)) return '∞';
-  if (dof >= 1000) return '> 1000';
-  return dof.toFixed(1).replace('.', ',');
+function fmtDofExpr(dof: number): string {
+  if (!Number.isFinite(dof)) return 'ν_eff = ∞';
+  if (dof > 1000) return 'ν_eff > 1000';
+  return `ν_eff = ${dof.toFixed(1).replace('.', ',')}`;
 }
 
 /**
@@ -224,7 +224,7 @@ export function XyFitResultsCards({
               Abrangência (k & ν_eff)
             </span>
             <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 tabular-nums text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-              ν_eff = {fmtDof(g.effectiveDof)}
+              {fmtDofExpr(g.effectiveDof)}
             </span>
           </div>
           <div className="mt-1.5 tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
@@ -314,7 +314,7 @@ export function XyFitResultsCards({
             Fator k & ν_eff
           </span>
           <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 tabular-nums text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-            ν_eff = {fmtDof(pr.effectiveDof)}
+            {fmtDofExpr(pr.effectiveDof)}
           </span>
         </div>
         <div className="mt-1.5 tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">

@@ -70,10 +70,30 @@ function fmtPt(v: number | null | undefined, dec = 3): string {
   return v.toFixed(dec).replace('.', ',');
 }
 
-function fmtDof(dof: number): string {
-  if (!Number.isFinite(dof)) return '∞';
-  if (dof >= 1000) return '> 1000';
-  return dof.toFixed(0);
+function fmtDofExpr(dof: number): string {
+  if (!Number.isFinite(dof)) return 'ν_{eff} = ∞';
+  if (dof > 1000) return 'ν_{eff} > 1000';
+  return `ν_{eff} = ${dof.toFixed(0)}`;
+}
+
+function pickNiceResidualTick(zLimit: number): number {
+  const target = zLimit * 0.85;
+  const candidates = [
+    5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 250, 500, 1000,
+  ];
+  let best = candidates[0];
+  for (const c of candidates) {
+    if (c <= target) {
+      best = c;
+    } else {
+      break;
+    }
+  }
+  if (target > 1000) {
+    const mag = Math.pow(10, Math.floor(Math.log10(target)));
+    return Math.floor(target / mag) * mag;
+  }
+  return best;
 }
 
 function truncateText(text: string, maxLen: number): string {
@@ -344,7 +364,7 @@ export const XyFitPlotSvg = forwardRef<SVGSVGElement, XyFitPlotSvgProps>(
         const summaryLines = [
           `${g.measurandSymbol} = ${fmtPt(g.bestEstimate, 4)} ± ${fmtPt(g.expandedUncertainty, 4)}${g.unit ? ` ${g.unit}` : ''}`,
           `u_{c} = ${fmtPt(g.combinedUncertainty, 5)}${g.unit ? ` ${g.unit}` : ''}`,
-          `k = ${fmtPt(g.coverageFactorK, 3)}   |   ν_{eff} = ${fmtDof(g.effectiveDof)}`,
+          `k = ${fmtPt(g.coverageFactorK, 3)}   |   ${fmtDofExpr(g.effectiveDof)}`,
         ];
         return { items, summaryLines };
       }
@@ -361,7 +381,7 @@ export const XyFitPlotSvg = forwardRef<SVGSVGElement, XyFitPlotSvgProps>(
         const summaryLines = [
           `${pr.outputSymbol} = ${fmtPt(pr.outputValue, 4)} ± ${fmtPt(pr.expandedUncertainty, 4)}${pr.outputUnit ? ` ${pr.outputUnit}` : ''}`,
           `u_{c} = ${fmtPt(pr.combinedUncertainty, 4)}${pr.outputUnit ? ` ${pr.outputUnit}` : ''}`,
-          `k = ${fmtPt(pr.coverageFactorK, 3)}   |   ν_{eff} = ${fmtDof(pr.effectiveDof)}`,
+          `k = ${fmtPt(pr.coverageFactorK, 3)}   |   ${fmtDofExpr(pr.effectiveDof)}`,
         ];
         return { items, summaryLines };
       }
@@ -980,31 +1000,43 @@ export const XyFitPlotSvg = forwardRef<SVGSVGElement, XyFitPlotSvgProps>(
                       strokeWidth={1.1}
                     />
 
-                    {/* Ticks Y dos resíduos */}
-                    {[-3, 0, 3].map((lvl) => {
-                      const y = regLayout.resYScale(lvl);
-                      return (
-                        <g key={`ryt-${lvl}`}>
-                          <line
-                            x1={-4}
-                            x2={0}
-                            y1={y}
-                            y2={y}
-                            stroke="#334155"
-                            strokeWidth={1}
-                          />
-                          <text
-                            x={-8}
-                            y={y + 3}
-                            textAnchor="end"
-                            fontSize={9.5}
-                            fill="#475569"
-                          >
-                            {lvl > 0 ? `+${lvl}` : String(lvl)}
-                          </text>
-                        </g>
+                    {/* Ticks Y dos resíduos (adaptativos para evitar sobreposição com outliers extremos) */}
+                    {(() => {
+                      const pxPer3 = Math.abs(
+                        regLayout.resYScale(0) - regLayout.resYScale(3),
                       );
-                    })}
+                      const tickLevels =
+                        pxPer3 >= 12
+                          ? [-3, 0, 3]
+                          : (() => {
+                              const mt = pickNiceResidualTick(regLayout.zLimit);
+                              return [-mt, 0, mt];
+                            })();
+                      return tickLevels.map((lvl) => {
+                        const y = regLayout.resYScale(lvl);
+                        return (
+                          <g key={`ryt-${lvl}`}>
+                            <line
+                              x1={-4}
+                              x2={0}
+                              y1={y}
+                              y2={y}
+                              stroke="#334155"
+                              strokeWidth={1}
+                            />
+                            <text
+                              x={-8}
+                              y={y + 3}
+                              textAnchor="end"
+                              fontSize={9.5}
+                              fill="#475569"
+                            >
+                              {lvl > 0 ? `+${lvl}` : String(lvl)}
+                            </text>
+                          </g>
+                        );
+                      });
+                    })()}
 
                     <g transform={`translate(${-56}, ${resHeight / 2}) rotate(-90)`}>
                       <SciText
