@@ -2,6 +2,7 @@ import type { AnyTechniqueModule, TechniqueModule } from '../core/types/index.ts
 import { eprModule } from './epr/index.ts';
 import { ftirModule } from './ftir/index.ts';
 import { luminescenceModule } from './luminescence/index.ts';
+import { mechtestsModule } from './mechtests/index.ts';
 import { ramanModule } from './raman/index.ts';
 import { rheologyModule } from './rheology/index.ts';
 import { tensileModule } from './tensile/index.ts';
@@ -79,6 +80,7 @@ export const techniqueRegistry = createTechniqueRegistry([
   eprModule,
   tribologyModule,
   xyfitModule,
+  mechtestsModule,
 ]);
 
 /**

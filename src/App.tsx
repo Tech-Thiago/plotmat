@@ -78,6 +78,11 @@ import {
   type XyFitComparisonEntry,
   type XyFitSamplePreset,
 } from './modules/xyfit/index.ts';
+import {
+  mechtestsMethodology,
+  type MechTestsComparisonEntry,
+  type MechTestsSamplePreset,
+} from './modules/mechtests/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import {
   uvvisMethodology,
@@ -99,6 +104,7 @@ import { useViscometryWorkspace } from './hooks/useViscometryWorkspace.ts';
 import { useEprWorkspace } from './hooks/useEprWorkspace.ts';
 import { useTribologyWorkspace } from './hooks/useTribologyWorkspace.ts';
 import { useXyFitWorkspace } from './hooks/useXyFitWorkspace.ts';
+import { useMechTestsWorkspace } from './hooks/useMechTestsWorkspace.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
@@ -214,6 +220,15 @@ import {
   type XyFitPlotDisplayOptions,
 } from './components/xyfit/index.ts';
 import {
+  DEFAULT_MECHTESTS_PLOT_OPTIONS,
+  MechTestsDataTable,
+  MechTestsExportPanel,
+  MechTestsParamsPanel,
+  MechTestsPlotSvg,
+  MechTestsResultsCards,
+  type MechTestsPlotDisplayOptions,
+} from './components/mechtests/index.ts';
+import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
   type PublicationPlotConfig as ExportFigureConfig,
@@ -279,6 +294,7 @@ type ViscometryBottomTabId = 'details' | 'export' | 'methodology';
 type EprBottomTabId = 'details' | 'export' | 'methodology';
 type TribologyBottomTabId = 'details' | 'export' | 'methodology';
 type XyFitBottomTabId = 'details' | 'export' | 'methodology';
+type MechTestsBottomTabId = 'details' | 'export' | 'methodology';
 type UvVisBottomTabId = 'details' | 'export' | 'methodology';
 type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
@@ -409,6 +425,7 @@ export function App() {
   const eprSvgRef = useRef<SVGSVGElement>(null);
   const tribologySvgRef = useRef<SVGSVGElement>(null);
   const xyfitSvgRef = useRef<SVGSVGElement>(null);
+  const mechtestsSvgRef = useRef<SVGSVGElement>(null);
   const thermalSvgRef = useRef<SVGSVGElement>(null);
   const thermalKineticsSvgRef = useRef<SVGSVGElement>(null);
   const kineticsFileInputRef = useRef<HTMLInputElement>(null);
@@ -551,6 +568,16 @@ export function App() {
     useState<XyFitBottomTabId>('details');
   const [xyfitDragDepth, setXyFitDragDepth] = useState(0);
 
+  const mechtestsWorkspace = useMechTestsWorkspace();
+  const [mechtestsPlotOptions, setMechTestsPlotOptions] =
+    useState<MechTestsPlotDisplayOptions>(() => ({
+      ...DEFAULT_MECHTESTS_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_MECHTESTS_PLOT_OPTIONS.axisLimits },
+    }));
+  const [mechtestsActiveTab, setMechTestsActiveTab] =
+    useState<MechTestsBottomTabId>('details');
+  const [mechtestsDragDepth, setMechTestsDragDepth] = useState(0);
+
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
   const isFtir = selectedTechniqueId === 'ftir';
@@ -563,6 +590,7 @@ export function App() {
   const isEpr = selectedTechniqueId === 'epr';
   const isTribology = selectedTechniqueId === 'tribology';
   const isXyFit = selectedTechniqueId === 'xyfit';
+  const isMechTests = selectedTechniqueId === 'mechtests';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
     : isXrd
@@ -585,7 +613,9 @@ export function App() {
                       ? tribologyWorkspace.samples.length
                       : isXyFit
                         ? xyfitWorkspace.samples.length
-                        : isThermal
+                        : isMechTests
+                          ? mechtestsWorkspace.samples.length
+                          : isThermal
                           ? thermalWorkspace.specimens.length
                           : specimens.length;
 
@@ -735,6 +765,17 @@ export function App() {
         axisLimits: { ...DEFAULT_XYFIT_PLOT_OPTIONS.axisLimits },
       });
       setXyFitActiveTab('details');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isMechTests) {
+      mechtestsWorkspace.clearAllSamples();
+      setMechTestsPlotOptions({
+        ...DEFAULT_MECHTESTS_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_MECHTESTS_PLOT_OPTIONS.axisLimits },
+      });
+      setMechTestsActiveTab('details');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -1468,6 +1509,65 @@ export function App() {
     const files = Array.from(e.dataTransfer.files ?? []);
     if (files.length > 0) {
       void handleXyFitFilesAdded(files);
+    }
+  };
+
+  const handleMechTestsFilesAdded = async (files: File[]) => {
+    const wasEmpty = mechtestsWorkspace.samples.length === 0;
+    const added = await mechtestsWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setMechTestsPlotOptions((prev) => ({
+        ...prev,
+        title: first.name,
+        axisLimits: { ...DEFAULT_MECHTESTS_PLOT_OPTIONS.axisLimits },
+      }));
+      setMechTestsActiveTab('details');
+    }
+  };
+
+  const handleSelectMechTestsSample = (preset: MechTestsSamplePreset) => {
+    const created = mechtestsWorkspace.loadSamplePreset(preset);
+    setMechTestsPlotOptions((prev) => ({
+      ...prev,
+      title: created[0]?.name ?? preset.name,
+      axisLimits: { ...DEFAULT_MECHTESTS_PLOT_OPTIONS.axisLimits },
+    }));
+    setMechTestsActiveTab('details');
+  };
+
+  const mechtestsComparisonEntries: MechTestsComparisonEntry[] = useMemo(
+    () =>
+      mechtestsWorkspace.samples
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          sampleName: s.name,
+          result: s.result!,
+        })),
+    [mechtestsWorkspace.samples],
+  );
+
+  const handleMechTestsDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setMechTestsDragDepth((d) => d + 1);
+  };
+
+  const handleMechTestsDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+  };
+
+  const handleMechTestsDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setMechTestsDragDepth((d) => Math.max(0, d - 1));
+  };
+
+  const handleMechTestsDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setMechTestsDragDepth(0);
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length > 0) {
+      void handleMechTestsFilesAdded(files);
     }
   };
 
@@ -2952,6 +3052,207 @@ export function App() {
 
                     {xyfitActiveTab === 'methodology' && (
                       <MethodologyPanel methodology={xyfitMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isMechTests ? (
+          !mechtestsWorkspace.activeSample ? (
+            <WelcomeLanding
+              techniqueId="mechtests"
+              onFilesSelected={(files) => {
+                void handleMechTestsFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectMechTestsSample={handleSelectMechTestsSample}
+            />
+          ) : (
+            <div
+              onDragEnter={handleMechTestsDragEnter}
+              onDragOver={handleMechTestsDragOver}
+              onDragLeave={handleMechTestsDragLeave}
+              onDrop={handleMechTestsDrop}
+              className={`relative grid grid-cols-1 gap-4 rounded-xl transition-colors lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start ${
+                mechtestsDragDepth > 0
+                  ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-sky-400'
+                  : ''
+              }`}
+            >
+              {mechtestsDragDepth > 0 && (
+                <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-blue-500 bg-blue-50/80 backdrop-blur-[1px] dark:border-sky-400 dark:bg-sky-950/70">
+                  <div className="rounded-lg border border-blue-200 bg-white px-5 py-3 text-sm font-semibold text-blue-700 shadow-sm dark:border-sky-800 dark:bg-[#111827] dark:text-sky-300">
+                    Solte o arquivo CSV/TXT para carregar em Ensaios Mecânicos Complementares
+                  </div>
+                </div>
+              )}
+
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={mechtestsWorkspace.samples.map((s) => ({
+                    id: s.id,
+                    name: s.name,
+                    fileName: s.fileName,
+                    color: s.color,
+                    visible: s.visible,
+                    includeInStats: true,
+                  }))}
+                  activeSpecimenId={mechtestsWorkspace.activeSample.id}
+                  onSelect={(id) => mechtestsWorkspace.setActiveSampleId(id)}
+                  onAddFiles={(files) => {
+                    void handleMechTestsFilesAdded(files);
+                  }}
+                  onCycleColor={mechtestsWorkspace.cycleSampleColor}
+                  onRename={mechtestsWorkspace.renameSample}
+                  onToggleVisible={mechtestsWorkspace.toggleSampleVisibility}
+                  onToggleIncludeInStats={() => {}}
+                  onRemove={mechtestsWorkspace.removeSample}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <MechTestsParamsPanel
+                  params={mechtestsWorkspace.activeSample.params}
+                  onChangeParams={(nextParams) =>
+                    mechtestsWorkspace.updateSampleParams(
+                      mechtestsWorkspace.activeSample!.id,
+                      nextParams,
+                    )
+                  }
+                  onSelectPreset={handleSelectMechTestsSample}
+                  parsedTable={mechtestsWorkspace.activeSample.parsedTable}
+                  hasRawText={mechtestsWorkspace.activeSample.rawText !== null}
+                  xColIndex={mechtestsWorkspace.activeSample.xColIndex}
+                  yColIndex={mechtestsWorkspace.activeSample.yColIndex}
+                  runoutColIndex={
+                    mechtestsWorkspace.activeSample.runoutColIndex
+                  }
+                  onChangeColumns={(nx, ny, nro) =>
+                    mechtestsWorkspace.updateSampleColumns(
+                      mechtestsWorkspace.activeSample!.id,
+                      nx,
+                      ny,
+                      nro,
+                    )
+                  }
+                  delimiterOverride={
+                    mechtestsWorkspace.activeSample.delimiterOverride
+                  }
+                  decimalOverride={
+                    mechtestsWorkspace.activeSample.decimalOverride
+                  }
+                  onChangeParseOverrides={(delim, dec) =>
+                    mechtestsWorkspace.updateSampleParseOverrides(
+                      mechtestsWorkspace.activeSample!.id,
+                      delim,
+                      dec,
+                    )
+                  }
+                  fatigueYScale={mechtestsPlotOptions.fatigueYScale}
+                  onChangeFatigueYScale={(nextScale) =>
+                    setMechTestsPlotOptions((prev) => ({
+                      ...prev,
+                      fatigueYScale: nextScale,
+                    }))
+                  }
+                />
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                {mechtestsWorkspace.activeSample.result ? (
+                  <MechTestsResultsCards
+                    sampleName={mechtestsWorkspace.activeSample.name}
+                    result={mechtestsWorkspace.activeSample.result}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200">
+                    {mechtestsWorkspace.activeSample.computeError ??
+                      'Não foi possível processar esta análise.'}
+                  </div>
+                )}
+
+                {mechtestsWorkspace.activeSample.result && (
+                  <MechTestsPlotSvg
+                    ref={mechtestsSvgRef}
+                    result={mechtestsWorkspace.activeSample.result}
+                    color={mechtestsWorkspace.activeSample.color}
+                    options={mechtestsPlotOptions}
+                    onChangeOptions={setMechTestsPlotOptions}
+                    activeSampleName={mechtestsWorkspace.activeSample.name}
+                  />
+                )}
+
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Ensaios Mecânicos"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        { id: 'details', label: 'Resultados & Diagnóstico' },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = mechtestsActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setMechTestsActiveTab(tab.id)}
+                          className={`relative cursor-pointer px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {mechtestsActiveTab === 'details' &&
+                      (mechtestsWorkspace.activeSample.result ? (
+                        <MechTestsDataTable
+                          sampleName={mechtestsWorkspace.activeSample.name}
+                          result={mechtestsWorkspace.activeSample.result}
+                          comparisonEntries={mechtestsComparisonEntries}
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          {mechtestsWorkspace.activeSample.computeError ??
+                            'Corrija os dados de entrada para visualizar o diagnóstico.'}
+                        </p>
+                      ))}
+
+                    {mechtestsActiveTab === 'export' &&
+                      (mechtestsWorkspace.activeSample.result ? (
+                        <MechTestsExportPanel
+                          svgRef={mechtestsSvgRef}
+                          sampleName={mechtestsWorkspace.activeSample.name}
+                          result={mechtestsWorkspace.activeSample.result}
+                          comparisonEntries={mechtestsComparisonEntries}
+                          title={mechtestsPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setMechTestsPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os dados de entrada para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {mechtestsActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={mechtestsMethodology} />
                     )}
                   </div>
                 </section>

@@ -48,6 +48,10 @@ import {
   type XrdSamplePreset,
 } from '../../modules/xrd/index.ts';
 import {
+  MECHTESTS_SAMPLE_PRESETS,
+  type MechTestsSamplePreset,
+} from '../../modules/mechtests/index.ts';
+import {
   XYFIT_SAMPLE_PRESETS,
   type XyFitSamplePreset,
 } from '../../modules/xyfit/index.ts';
@@ -74,6 +78,7 @@ export interface WelcomeLandingProps {
   onSelectEprSample?: (preset: EprSamplePreset) => void;
   onSelectTribologySample?: (preset: TribologySamplePreset) => void;
   onSelectXyFitSample?: (preset: XyFitSamplePreset) => void;
+  onSelectMechTestsSample?: (preset: MechTestsSamplePreset) => void;
 }
 
 /**
@@ -100,6 +105,7 @@ export function WelcomeLanding({
   onSelectEprSample,
   onSelectTribologySample,
   onSelectXyFitSample,
+  onSelectMechTestsSample,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -115,6 +121,7 @@ export function WelcomeLanding({
   const isEpr = techniqueId === 'epr';
   const isTribology = techniqueId === 'tribology';
   const isXyFit = techniqueId === 'xyfit';
+  const isMechTests = techniqueId === 'mechtests';
 
   const handleFileList = (fileList: FileList | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
@@ -159,7 +166,9 @@ export function WelcomeLanding({
                                     ? 'Carregar ensaio de Tribologia & Usinagem (ASTM G99 · ISO 3685)'
                                     : isXyFit
                                       ? 'Ajuste Geral XY (OLS / WLS) & Incerteza — ISO GUM'
-                                      : 'Carregar ensaio experimental'}
+                                      : isMechTests
+                                        ? 'Ensaios Mecânicos Complementares (Fadiga S–N · Charpy · Dureza)'
+                                        : 'Carregar ensaio experimental'}
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               {isUvVis
@@ -186,7 +195,9 @@ export function WelcomeLanding({
                                     ? 'Importe curvas de atrito pino-sobre-disco (Distância/Tempo × μ ou F_t — ASTM G99), dados de vida de ferramenta de Taylor (V_c × T — ISO 3685) ou curvas de desgaste de flanco V_B(t).'
                                     : isXyFit
                                       ? 'Importe tabelas CSV/TXT com colunas X, Y e incertezas opcionais σ_y e σ_x para regressão ponderada (OLS/WLS), ou selecione um dos 4 exemplos calibrados de Ajuste XY, Balanço ISO GUM (JCGM 100:2008) e Propagação Analítica.'
-                                      : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
+                                      : isMechTests
+                                        ? 'Importe dados de fadiga S–N (Tensão × Ciclos — ASTM E739), impacto Charpy (Temperatura × Energia — ASTM E23) ou perfil de microdureza (Distância × Dureza — ISO 2639 / ASTM E140), ou carregue um dos 3 exemplos calibrados.'
+                                        : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -252,12 +263,67 @@ export function WelcomeLanding({
 
           <div
             className={`grid grid-cols-1 gap-3 ${
-              isUvVis || isXrd || isFtir || isRaman || isLuminescence || isTribology
+              isUvVis ||
+              isXrd ||
+              isFtir ||
+              isRaman ||
+              isLuminescence ||
+              isTribology ||
+              isMechTests
                 ? 'md:grid-cols-3'
                 : 'md:grid-cols-2'
             }`}
           >
-            {isXyFit ? (
+            {isMechTests ? (
+              <>
+                {MECHTESTS_SAMPLE_PRESETS.map((preset) => {
+                  const badges =
+                    preset.mode === 'fatigue_sn'
+                      ? ['ASTM E739', 'Basquin b = −0,118', '12 falhas + 2 RO']
+                      : preset.mode === 'charpy_dbtt'
+                        ? ['ASTM E23', 'DBTT ≈ −10,1 °C', 'T_27J ≈ −31,6 °C']
+                        : ['ISO 2639', 'CHD_550 = 0,85 mm', 'ASTM E140'];
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSelectMechTestsSample?.(preset)}
+                      className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                            <FileSpreadsheet
+                              className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                              aria-hidden="true"
+                            />
+                            {preset.name}
+                          </span>
+                          <ArrowRight
+                            className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                          {preset.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {badges.map((badge) => (
+                          <span
+                            key={badge}
+                            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                          >
+                            {badge}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
+            ) : isXyFit ? (
               <>
                 {XYFIT_SAMPLE_PRESETS.map((preset) => {
                   const badges =
