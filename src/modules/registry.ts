@@ -1,4 +1,5 @@
 import type { AnyTechniqueModule, TechniqueModule } from '../core/types/index.ts';
+import { electromagModule } from './electromag/index.ts';
 import { eprModule } from './epr/index.ts';
 import { ftirModule } from './ftir/index.ts';
 import { luminescenceModule } from './luminescence/index.ts';
@@ -81,6 +82,7 @@ export const techniqueRegistry = createTechniqueRegistry([
   tribologyModule,
   xyfitModule,
   mechtestsModule,
+  electromagModule,
 ]);
 
 /**

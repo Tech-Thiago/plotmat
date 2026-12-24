@@ -83,6 +83,11 @@ import {
   type MechTestsComparisonEntry,
   type MechTestsSamplePreset,
 } from './modules/mechtests/index.ts';
+import {
+  electromagMethodology,
+  type ElectromagComparisonEntry,
+  type ElectromagSamplePreset,
+} from './modules/electromag/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import {
   uvvisMethodology,
@@ -105,6 +110,7 @@ import { useEprWorkspace } from './hooks/useEprWorkspace.ts';
 import { useTribologyWorkspace } from './hooks/useTribologyWorkspace.ts';
 import { useXyFitWorkspace } from './hooks/useXyFitWorkspace.ts';
 import { useMechTestsWorkspace } from './hooks/useMechTestsWorkspace.ts';
+import { useElectromagWorkspace } from './hooks/useElectromagWorkspace.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
@@ -229,6 +235,15 @@ import {
   type MechTestsPlotDisplayOptions,
 } from './components/mechtests/index.ts';
 import {
+  DEFAULT_ELECTROMAG_PLOT_OPTIONS,
+  ElectromagDataTable,
+  ElectromagExportPanel,
+  ElectromagParamsPanel,
+  ElectromagPlotSvg,
+  ElectromagResultsCards,
+  type ElectromagPlotDisplayOptions,
+} from './components/electromag/index.ts';
+import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
   type PublicationPlotConfig as ExportFigureConfig,
@@ -295,6 +310,7 @@ type EprBottomTabId = 'details' | 'export' | 'methodology';
 type TribologyBottomTabId = 'details' | 'export' | 'methodology';
 type XyFitBottomTabId = 'details' | 'export' | 'methodology';
 type MechTestsBottomTabId = 'details' | 'export' | 'methodology';
+type ElectromagBottomTabId = 'details' | 'export' | 'methodology';
 type UvVisBottomTabId = 'details' | 'export' | 'methodology';
 type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
@@ -426,6 +442,7 @@ export function App() {
   const tribologySvgRef = useRef<SVGSVGElement>(null);
   const xyfitSvgRef = useRef<SVGSVGElement>(null);
   const mechtestsSvgRef = useRef<SVGSVGElement>(null);
+  const electromagSvgRef = useRef<SVGSVGElement>(null);
   const thermalSvgRef = useRef<SVGSVGElement>(null);
   const thermalKineticsSvgRef = useRef<SVGSVGElement>(null);
   const kineticsFileInputRef = useRef<HTMLInputElement>(null);
@@ -578,6 +595,16 @@ export function App() {
     useState<MechTestsBottomTabId>('details');
   const [mechtestsDragDepth, setMechTestsDragDepth] = useState(0);
 
+  const electromagWorkspace = useElectromagWorkspace();
+  const [electromagPlotOptions, setElectromagPlotOptions] =
+    useState<ElectromagPlotDisplayOptions>(() => ({
+      ...DEFAULT_ELECTROMAG_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_ELECTROMAG_PLOT_OPTIONS.axisLimits },
+    }));
+  const [electromagActiveTab, setElectromagActiveTab] =
+    useState<ElectromagBottomTabId>('details');
+  const [electromagDragDepth, setElectromagDragDepth] = useState(0);
+
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
   const isFtir = selectedTechniqueId === 'ftir';
@@ -591,6 +618,7 @@ export function App() {
   const isTribology = selectedTechniqueId === 'tribology';
   const isXyFit = selectedTechniqueId === 'xyfit';
   const isMechTests = selectedTechniqueId === 'mechtests';
+  const isElectromag = selectedTechniqueId === 'electromag';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
     : isXrd
@@ -615,7 +643,9 @@ export function App() {
                         ? xyfitWorkspace.samples.length
                         : isMechTests
                           ? mechtestsWorkspace.samples.length
-                          : isThermal
+                          : isElectromag
+                            ? electromagWorkspace.samples.length
+                            : isThermal
                           ? thermalWorkspace.specimens.length
                           : specimens.length;
 
@@ -776,6 +806,17 @@ export function App() {
         axisLimits: { ...DEFAULT_MECHTESTS_PLOT_OPTIONS.axisLimits },
       });
       setMechTestsActiveTab('details');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isElectromag) {
+      electromagWorkspace.clearAllSamples();
+      setElectromagPlotOptions({
+        ...DEFAULT_ELECTROMAG_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_ELECTROMAG_PLOT_OPTIONS.axisLimits },
+      });
+      setElectromagActiveTab('details');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -1568,6 +1609,66 @@ export function App() {
     const files = Array.from(e.dataTransfer.files ?? []);
     if (files.length > 0) {
       void handleMechTestsFilesAdded(files);
+    }
+  };
+
+  const handleElectromagFilesAdded = async (files: File[]) => {
+    const wasEmpty = electromagWorkspace.samples.length === 0;
+    const added = await electromagWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setElectromagPlotOptions((prev) => ({
+        ...prev,
+        title: first.name,
+        axisLimits: { ...DEFAULT_ELECTROMAG_PLOT_OPTIONS.axisLimits },
+      }));
+      setElectromagActiveTab('details');
+    }
+  };
+
+  const handleSelectElectromagSample = (preset: ElectromagSamplePreset) => {
+    const created = electromagWorkspace.loadSamplePreset(preset);
+    setElectromagPlotOptions((prev) => ({
+      ...prev,
+      title: created[0]?.name ?? preset.name,
+      varistorScale: 'loglog',
+      axisLimits: { ...DEFAULT_ELECTROMAG_PLOT_OPTIONS.axisLimits },
+    }));
+    setElectromagActiveTab('details');
+  };
+
+  const electromagComparisonEntries: ElectromagComparisonEntry[] = useMemo(
+    () =>
+      electromagWorkspace.samples
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          sampleName: s.name,
+          result: s.result!,
+        })),
+    [electromagWorkspace.samples],
+  );
+
+  const handleElectromagDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setElectromagDragDepth((d) => d + 1);
+  };
+
+  const handleElectromagDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+  };
+
+  const handleElectromagDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setElectromagDragDepth((d) => Math.max(0, d - 1));
+  };
+
+  const handleElectromagDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setElectromagDragDepth(0);
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length > 0) {
+      void handleElectromagFilesAdded(files);
     }
   };
 
@@ -3052,6 +3153,204 @@ export function App() {
 
                     {xyfitActiveTab === 'methodology' && (
                       <MethodologyPanel methodology={xyfitMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isElectromag ? (
+          !electromagWorkspace.activeSample ? (
+            <WelcomeLanding
+              techniqueId="electromag"
+              onFilesSelected={(files) => {
+                void handleElectromagFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectElectromagSample={handleSelectElectromagSample}
+            />
+          ) : (
+            <div
+              onDragEnter={handleElectromagDragEnter}
+              onDragOver={handleElectromagDragOver}
+              onDragLeave={handleElectromagDragLeave}
+              onDrop={handleElectromagDrop}
+              className={`relative grid grid-cols-1 gap-4 rounded-xl transition-colors lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start ${
+                electromagDragDepth > 0
+                  ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-sky-400'
+                  : ''
+              }`}
+            >
+              {electromagDragDepth > 0 && (
+                <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-blue-500 bg-blue-50/80 backdrop-blur-[1px] dark:border-sky-400 dark:bg-sky-950/70">
+                  <div className="rounded-lg border border-blue-200 bg-white px-5 py-3 text-sm font-semibold text-blue-700 shadow-sm dark:border-sky-800 dark:bg-[#111827] dark:text-sky-300">
+                    Solte o arquivo CSV/TXT para carregar em Propriedades Elétricas & Magnéticas
+                  </div>
+                </div>
+              )}
+
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={electromagWorkspace.samples.map((s) => ({
+                    id: s.id,
+                    name: s.name,
+                    fileName: s.fileName,
+                    color: s.color,
+                    visible: s.visible,
+                    includeInStats: true,
+                  }))}
+                  activeSpecimenId={electromagWorkspace.activeSample.id}
+                  onSelect={(id) => electromagWorkspace.setActiveSampleId(id)}
+                  onAddFiles={(files) => {
+                    void handleElectromagFilesAdded(files);
+                  }}
+                  onCycleColor={electromagWorkspace.cycleSampleColor}
+                  onRename={electromagWorkspace.renameSample}
+                  onToggleVisible={electromagWorkspace.toggleSampleVisibility}
+                  onToggleIncludeInStats={() => {}}
+                  onRemove={electromagWorkspace.removeSample}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <ElectromagParamsPanel
+                  params={electromagWorkspace.activeSample.params}
+                  onChangeParams={(nextParams) =>
+                    electromagWorkspace.updateSampleParams(
+                      electromagWorkspace.activeSample!.id,
+                      nextParams,
+                    )
+                  }
+                  onSelectPreset={handleSelectElectromagSample}
+                  parsedTable={electromagWorkspace.activeSample.parsedTable}
+                  hasRawText={electromagWorkspace.activeSample.rawText !== null}
+                  xColIndex={electromagWorkspace.activeSample.xColIndex}
+                  yColIndex={electromagWorkspace.activeSample.yColIndex}
+                  onChangeColumns={(nx, ny) =>
+                    electromagWorkspace.updateSampleColumns(
+                      electromagWorkspace.activeSample!.id,
+                      nx,
+                      ny,
+                    )
+                  }
+                  delimiterOverride={
+                    electromagWorkspace.activeSample.delimiterOverride
+                  }
+                  decimalOverride={
+                    electromagWorkspace.activeSample.decimalOverride
+                  }
+                  onChangeParseOverrides={(delim, dec) =>
+                    electromagWorkspace.updateSampleParseOverrides(
+                      electromagWorkspace.activeSample!.id,
+                      delim,
+                      dec,
+                    )
+                  }
+                  varistorScale={electromagPlotOptions.varistorScale}
+                  onChangeVaristorScale={(nextScale) =>
+                    setElectromagPlotOptions((prev) => ({
+                      ...prev,
+                      varistorScale: nextScale,
+                      axisLimits: { ...DEFAULT_ELECTROMAG_PLOT_OPTIONS.axisLimits },
+                    }))
+                  }
+                />
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                {electromagWorkspace.activeSample.result ? (
+                  <ElectromagResultsCards
+                    sampleName={electromagWorkspace.activeSample.name}
+                    result={electromagWorkspace.activeSample.result}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200">
+                    {electromagWorkspace.activeSample.computeError ??
+                      'Não foi possível processar esta análise.'}
+                  </div>
+                )}
+
+                {electromagWorkspace.activeSample.result && (
+                  <ElectromagPlotSvg
+                    ref={electromagSvgRef}
+                    result={electromagWorkspace.activeSample.result}
+                    color={electromagWorkspace.activeSample.color}
+                    options={electromagPlotOptions}
+                    onChangeOptions={setElectromagPlotOptions}
+                    activeSampleName={electromagWorkspace.activeSample.name}
+                  />
+                )}
+
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Propriedades Elétricas e Magnéticas"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        { id: 'details', label: 'Resultados & Diagnóstico' },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = electromagActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setElectromagActiveTab(tab.id)}
+                          className={`relative cursor-pointer px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {electromagActiveTab === 'details' &&
+                      (electromagWorkspace.activeSample.result ? (
+                        <ElectromagDataTable
+                          sampleName={electromagWorkspace.activeSample.name}
+                          result={electromagWorkspace.activeSample.result}
+                          comparisonEntries={electromagComparisonEntries}
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          {electromagWorkspace.activeSample.computeError ??
+                            'Corrija os dados de entrada para visualizar o diagnóstico.'}
+                        </p>
+                      ))}
+
+                    {electromagActiveTab === 'export' &&
+                      (electromagWorkspace.activeSample.result ? (
+                        <ElectromagExportPanel
+                          svgRef={electromagSvgRef}
+                          sampleName={electromagWorkspace.activeSample.name}
+                          result={electromagWorkspace.activeSample.result}
+                          comparisonEntries={electromagComparisonEntries}
+                          title={electromagPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setElectromagPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os dados de entrada para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {electromagActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={electromagMethodology} />
                     )}
                   </div>
                 </section>

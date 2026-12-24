@@ -25,6 +25,7 @@ const TECHNIQUE_SHORT_LABELS: Readonly<Record<string, string>> = {
   tribology: 'Tribologia',
   xyfit: 'Ajuste XY',
   mechtests: 'Mecânicos',
+  electromag: 'Elét./Mag.',
 };
 
 function getTechniqueTabLabel(technique: TechniqueTabItem): string {

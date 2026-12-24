@@ -2,6 +2,10 @@ import { ArrowRight, FileSpreadsheet, ShieldCheck, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { SCIENTIFIC_FILE_ACCEPT } from '../../core/parser/index.ts';
 import {
+  ELECTROMAG_SAMPLE_PRESETS,
+  type ElectromagSamplePreset,
+} from '../../modules/electromag/index.ts';
+import {
   EPR_SAMPLE_PRESETS,
   type EprSamplePreset,
 } from '../../modules/epr/index.ts';
@@ -79,6 +83,7 @@ export interface WelcomeLandingProps {
   onSelectTribologySample?: (preset: TribologySamplePreset) => void;
   onSelectXyFitSample?: (preset: XyFitSamplePreset) => void;
   onSelectMechTestsSample?: (preset: MechTestsSamplePreset) => void;
+  onSelectElectromagSample?: (preset: ElectromagSamplePreset) => void;
 }
 
 /**
@@ -106,6 +111,7 @@ export function WelcomeLanding({
   onSelectTribologySample,
   onSelectXyFitSample,
   onSelectMechTestsSample,
+  onSelectElectromagSample,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -122,6 +128,7 @@ export function WelcomeLanding({
   const isTribology = techniqueId === 'tribology';
   const isXyFit = techniqueId === 'xyfit';
   const isMechTests = techniqueId === 'mechtests';
+  const isElectromag = techniqueId === 'electromag';
 
   const handleFileList = (fileList: FileList | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
@@ -168,7 +175,9 @@ export function WelcomeLanding({
                                       ? 'Ajuste Geral XY (OLS / WLS) & Incerteza — ISO GUM'
                                       : isMechTests
                                         ? 'Ensaios Mecânicos Complementares (Fadiga S–N · Charpy · Dureza)'
-                                        : 'Carregar ensaio experimental'}
+                                        : isElectromag
+                                          ? 'Propriedades Elétricas & Magnéticas (I–V · Arrhenius · Histerese M–H)'
+                                          : 'Carregar ensaio experimental'}
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               {isUvVis
@@ -197,7 +206,9 @@ export function WelcomeLanding({
                                       ? 'Importe tabelas CSV/TXT com colunas X, Y e incertezas opcionais σ_y e σ_x para regressão ponderada (OLS/WLS), ou selecione um dos 4 exemplos calibrados de Ajuste XY, Balanço ISO GUM (JCGM 100:2008) e Propagação Analítica.'
                                       : isMechTests
                                         ? 'Importe dados de fadiga S–N (Tensão × Ciclos — ASTM E739), impacto Charpy (Temperatura × Energia — ASTM E23) ou perfil de microdureza (Distância × Dureza — ISO 2639 / ASTM E140), ou carregue um dos 3 exemplos calibrados.'
-                                        : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
+                                        : isElectromag
+                                          ? 'Importe curvas corrente–tensão I–V (Ôhmico / Varistor), condutividade elétrica Arrhenius (T × σ) ou laços de histerese magnética M–H / B–H preservando a ordem sequencial, ou carregue um dos 4 exemplos calibrados.'
+                                          : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -274,7 +285,58 @@ export function WelcomeLanding({
                 : 'md:grid-cols-2'
             }`}
           >
-            {isMechTests ? (
+            {isElectromag ? (
+              <>
+                {ELECTROMAG_SAMPLE_PRESETS.map((preset) => {
+                  const badges =
+                    preset.params.mode === 'iv_curve'
+                      ? preset.params.ivModel === 'varistor'
+                        ? ['IEEE C62.11', 'α = 25,0', 'V_1mA = 180 V']
+                        : ['ASTM F43 / B193', 'R ≈ 12,51 Ω', 'σ ≈ 0,400 S/cm']
+                      : preset.params.mode === 'arrhenius_cond'
+                        ? ['Arrhenius σ·T', 'E_a = 0,850 eV', '81,99 kJ/mol']
+                        : ['ASTM A773', 'M_s = 80 emu/g', 'H_c = 250 Oe'];
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSelectElectromagSample?.(preset)}
+                      className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                            <FileSpreadsheet
+                              className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                              aria-hidden="true"
+                            />
+                            {preset.name}
+                          </span>
+                          <ArrowRight
+                            className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                          {preset.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {badges.map((badge) => (
+                          <span
+                            key={badge}
+                            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                          >
+                            {badge}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
+            ) : isMechTests ? (
               <>
                 {MECHTESTS_SAMPLE_PRESETS.map((preset) => {
                   const badges =
