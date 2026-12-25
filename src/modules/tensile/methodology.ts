@@ -115,10 +115,10 @@ export const tensileMethodology: MethodologyDoc = {
     },
     {
       name: 'Equação de Hollomon (Encruamento — ASTM E646)',
-      expressionText: 'sigma_v = K * epsilon_v^n  <=>  ln(sigma_v) = ln(K) + n * ln(epsilon_v)',
-      latex: '\\sigma_v = K\\,\\varepsilon_v^{n} \\iff \\ln\\sigma_v = \\ln K + n\\ln\\varepsilon_v',
+      expressionText: 'sigma_t = K * epsilon_p^n  (epsilon_p = epsilon_t - sigma_t / E)',
+      latex: '\\sigma_t = K\\,\\varepsilon_p^{n}, \\quad \\varepsilon_p = \\varepsilon_t - \\frac{\\sigma_t}{E}',
       description:
-        'Lei de potência ajustada em log–log na região plástica uniforme, validada apenas com ≥ 8 pontos, Δε_v ≥ 0,01, R² ≥ 0,90 e 0 < n < 1.',
+        'Lei de potência ajustada em log–log sobre a deformação plástica verdadeira ε_p na região plástica uniforme, validada apenas com ≥ 8 pontos, Δε_p ≥ 0,01, R² ≥ 0,90 e 0 < n < 1.',
     },
   ],
   units: {

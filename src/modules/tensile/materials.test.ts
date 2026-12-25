@@ -15,13 +15,15 @@ describe('modules/tensile — cobertura multimateriais e defeitos de máquina', 
     const epsUts = 0.18;
     const uts = 440; // MPa
 
-    // Parâmetros analíticos exatos de Hollomon entre fim do patamar de Lüders e UTS
+    // Parâmetros analíticos exatos de Hollomon em deformação plástica verdadeira (ASTM E646)
     const ev1 = Math.log(1 + epsLudersEnd);
     const sv1 = reL * (1 + epsLudersEnd);
+    const ep1 = ev1 - sv1 / E;
     const ev2 = Math.log(1 + epsUts);
     const sv2 = uts * (1 + epsUts);
-    const nExpected = Math.log(sv2 / sv1) / Math.log(ev2 / ev1);
-    const kExpected = sv2 / Math.pow(ev2, nExpected);
+    const ep2 = ev2 - sv2 / E;
+    const nExpected = Math.log(sv2 / sv1) / Math.log(ep2 / ep1);
+    const kExpected = sv2 / Math.pow(ep2, nExpected);
 
     const strains: number[] = [];
     const stresses: number[] = [];
@@ -48,15 +50,15 @@ describe('modules/tensile — cobertura multimateriais e defeitos de máquina', 
       stresses.push(sig);
     }
 
-    // Encruamento uniforme seguindo lei de Hollomon até UTS = 440 MPa
+    // Encruamento uniforme seguindo lei de Hollomon com deformação plástica verdadeira (ASTM E646)
     const hardeningSteps = 30;
     for (let i = 1; i <= hardeningSteps; i += 1) {
-      const eps =
-        epsLudersEnd + (i / hardeningSteps) * (epsUts - epsLudersEnd);
-      const ev = Math.log(1 + eps);
-      const sv = kExpected * Math.pow(ev, nExpected);
-      strains.push(eps);
-      stresses.push(sv / (1 + eps));
+      const epsP = ep1 + (i / hardeningSteps) * (ep2 - ep1);
+      const sv = kExpected * Math.pow(epsP, nExpected);
+      const ev = epsP + sv / E;
+      const epsEng = Math.exp(ev) - 1;
+      strains.push(epsEng);
+      stresses.push(sv / (1 + epsEng));
     }
 
     // Estricção pós-UTS

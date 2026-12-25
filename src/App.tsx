@@ -301,7 +301,7 @@ import {
   StandardsModal,
   WarningsPanel,
 } from './components/results/index.ts';
-import { AppSelect, ConfirmDialog } from './components/ui/index.ts';
+import { AppSelect, ConfirmDialog, ErrorBoundary } from './components/ui/index.ts';
 import { TechniqueTabsBar } from './components/ui/TechniqueTabsBar.tsx';
 import {
   ColumnMappingPanel,
@@ -2120,6 +2120,7 @@ export function App() {
 
       {/* Conteúdo principal */}
       <main key={selectedTechniqueId} className="mx-auto max-w-[1440px] px-4 pt-4 pb-6">
+        <ErrorBoundary key={selectedTechniqueId} scopeLabel={activeTechnique.name}>
         {isEpr ? (
           !eprWorkspace.activeSpecimen ? (
             <WelcomeLanding
@@ -6388,6 +6389,7 @@ export function App() {
             </div>
           </div>
         )}
+        </ErrorBoundary>
       </main>
 
       <StandardsModal

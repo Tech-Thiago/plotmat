@@ -14,8 +14,11 @@ import {
   buildResultsJson,
   buildResultsSummaryCsv,
   buildTsvTable,
+  computeCrc32,
   computePixelDimensions,
   escapeLatexCell,
+  injectPngPhysChunk,
+  readPngPhysChunk,
   type BatchSpecimenExportItem,
   type ExportMeta,
 } from './index.ts';
@@ -84,6 +87,62 @@ describe('core/export — computePixelDimensions', () => {
     expect(() => computePixelDimensions(0, 65, 300)).toThrow(/maiores que zero/);
     expect(() => computePixelDimensions(85, -10, 600)).toThrow(/maiores que zero/);
     expect(() => computePixelDimensions(85, 65, 0)).toThrow(/maiores que zero/);
+  });
+});
+
+describe('core/export — chunk pHYs (DPI físico real no PNG)', () => {
+  function buildMinimalPng(): Uint8Array {
+    // PNG 1x1 mínimo com assinatura + IHDR + IEND
+    const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const makeChunk = (type: string, data: number[]): number[] => {
+      const len = data.length;
+      const body = [
+        type.charCodeAt(0),
+        type.charCodeAt(1),
+        type.charCodeAt(2),
+        type.charCodeAt(3),
+        ...data,
+      ];
+      const crc = computeCrc32(new Uint8Array(body));
+      return [
+        (len >>> 24) & 0xff,
+        (len >>> 16) & 0xff,
+        (len >>> 8) & 0xff,
+        len & 0xff,
+        ...body,
+        (crc >>> 24) & 0xff,
+        (crc >>> 16) & 0xff,
+        (crc >>> 8) & 0xff,
+        crc & 0xff,
+      ];
+    };
+    const ihdr = makeChunk('IHDR', [
+      0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0,
+    ]);
+    const iend = makeChunk('IEND', []);
+    return new Uint8Array([...sig, ...ihdr, ...iend]);
+  }
+
+  it('insere chunk pHYs após IHDR com 11811 px/m (300 DPI) e 23622 px/m (600 DPI) e CRC32 válido', () => {
+    const basePng = buildMinimalPng();
+
+    const png300 = injectPngPhysChunk(basePng, 300);
+    const phys300 = readPngPhysChunk(png300);
+    expect(phys300).not.toBeNull();
+    expect(phys300!.pixelsPerUnitX).toBe(11811);
+    expect(phys300!.pixelsPerUnitY).toBe(11811);
+    expect(phys300!.unitSpecifier).toBe(1);
+    expect(phys300!.crcValid).toBe(true);
+
+    const png600 = injectPngPhysChunk(png300, 600);
+    const phys600 = readPngPhysChunk(png600);
+    expect(phys600).not.toBeNull();
+    expect(phys600!.pixelsPerUnitX).toBe(23622);
+    expect(phys600!.pixelsPerUnitY).toBe(23622);
+    expect(phys600!.unitSpecifier).toBe(1);
+    expect(phys600!.crcValid).toBe(true);
+    // Substituição não deve duplicar o chunk (mesmo tamanho de 300 e 600 DPI)
+    expect(png600.length).toBe(png300.length);
   });
 });
 

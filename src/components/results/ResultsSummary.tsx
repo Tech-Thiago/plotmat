@@ -78,13 +78,18 @@ export function ResultsSummary({
     result.modulusMode !== 'linear' &&
     result.warnings.some((w) => w.code === 'MODULUS_RANGE_OUT_OF_BOUNDS');
 
+  const stdErrText =
+    result.youngsModulusStdErrorGPa !== null
+      ? `± ${formatDisplayNumber(result.youngsModulusStdErrorGPa, 3)} GPa`
+      : 'Incerteza não estimada';
+
   const modulusSubtitle = isModulusFallback
     ? 'Regressão linear (fallback)'
     : result.modulusMode === 'chord'
-      ? `Cordal ${formatCompactPct(chordRange[0])}–${formatCompactPct(chordRange[1])}% (ISO 527-1)`
+      ? `Cordal ${formatCompactPct(chordRange[0])}–${formatCompactPct(chordRange[1])}% · Incerteza não estimada`
       : result.modulusMode === 'secant'
-        ? `Secante ${formatCompactPct(secantStrain)}% (ASTM D638)`
-        : `Regressão linear · ± ${formatDisplayNumber(result.youngsModulusStdErrorGPa, 3)} GPa`;
+        ? `Secante ${formatCompactPct(secantStrain)}% · Incerteza não estimada`
+        : `Regressão linear · ${stdErrText}`;
 
   const hollomonShortReason = summarizeHollomonReason(
     result.hollomonStatus.reason,
@@ -256,7 +261,9 @@ export function ResultsSummary({
         {/* Ruptura */}
         <div className="rounded-lg border border-slate-200/80 bg-white px-4 py-3 shadow-xs dark:border-slate-800 dark:bg-[#111827]">
           <div className="text-[13px] font-medium text-slate-600 dark:text-slate-300">
-            Deformação na Ruptura (ε<sub>f</sub>)
+            {result.fractureConfirmed
+              ? 'Deformação na Ruptura (detectada)'
+              : 'Último Ponto Registrado (ε_f)'}
           </div>
           <div className="mt-1 tabular-nums text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
             {strainUnit === '%'
@@ -267,7 +274,9 @@ export function ResultsSummary({
             </span>
           </div>
           <div className="mt-1 tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
-            Tensão na ruptura: {formatDisplayNumber(result.fractureStressMPa, 2)} MPa
+            {result.fractureConfirmed
+              ? `Tensão na ruptura: ${formatDisplayNumber(result.fractureStressMPa, 2)} MPa`
+              : `Ruptura não confirmada · σ = ${formatDisplayNumber(result.fractureStressMPa, 2)} MPa`}
           </div>
         </div>
 
@@ -349,7 +358,7 @@ export function ResultsSummary({
                 </span>
               </div>
               <div className="mt-1 tabular-nums text-xs font-medium text-slate-600 dark:text-slate-300">
-                Hollomon · R² = {formatDisplayNumber(result.hollomonFit.r2, 5)}
+                Hollomon {result.hollomonFit.strainBasis === 'plastic' ? '(ε_p)' : '(ε_t)'} · R² = {formatDisplayNumber(result.hollomonFit.r2, 5)}
               </div>
             </>
           ) : (

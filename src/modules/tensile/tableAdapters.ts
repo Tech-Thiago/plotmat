@@ -140,9 +140,29 @@ export function buildSingleTensileTableData(
   if (options?.smoothingEnabled) {
     notes.push('Suavização Savitzky-Golay aplicada à curva de tensão.');
   }
-  if (!result.hollomonStatus.applicable && result.hollomonStatus.reason) {
+  if (result.hollomonFit !== null) {
+    notes.push(
+      result.hollomonFit.strainBasis === 'plastic'
+        ? 'Ajuste de Hollomon (ASTM E646) realizado sobre a deformação plástica verdadeira (ε_p = ε_t − σ_t / E).'
+        : 'Ajuste de Hollomon realizado sobre deformação verdadeira total (fallback).',
+    );
+  } else if (!result.hollomonStatus.applicable && result.hollomonStatus.reason) {
     notes.push(`Hollomon não aplicável: ${result.hollomonStatus.reason}`);
   }
+  if (result.youngsModulusStdErrorGPa === null) {
+    notes.push(
+      'Incerteza do módulo elástico não estimada para o modo cordal/secante (reportada como "—").',
+    );
+  }
+
+  const modulusValueDisplay =
+    result.youngsModulusStdErrorGPa !== null
+      ? `${fmtPt(result.youngsModulusGPa, 2)} ± ${fmtPt(result.youngsModulusStdErrorGPa, 3)}`
+      : `${fmtPt(result.youngsModulusGPa, 2)} (incerteza não estimada)`;
+
+  const fractureLabel = result.fractureConfirmed
+    ? 'Alongamento na Ruptura (detectada)'
+    : 'Último ponto registrado (ruptura não confirmada)';
 
   return {
     caption: `Propriedades mecânicas em tração — ${specimenName}`,
@@ -150,7 +170,7 @@ export function buildSingleTensileTableData(
     headers: ['Propriedade', 'Símbolo', 'Valor', 'Unidade'],
     alignments: ['l', 'c', 'r', 'l'],
     rows: [
-      [modulusLabel, 'E', fmtPt(result.youngsModulusGPa, 2), 'GPa'],
+      [modulusLabel, 'E', modulusValueDisplay, 'GPa'],
       [
         'Coeficiente de Determinação (Região Elástica)',
         'R²',
@@ -166,7 +186,7 @@ export function buildSingleTensileTableData(
       ],
       ['Deformação Uniforme', 'εu', fmtPt(result.uniformStrain * 100, 2), '%'],
       [
-        'Alongamento na Ruptura',
+        fractureLabel,
         'εf',
         fmtPt(result.fractureStrain * 100, 2),
         '%',
@@ -354,4 +374,46 @@ export function buildIndividualSpecimensTableData(
     alignments: ['l', 'r', 'r', 'r', 'r', 'r', 'r', 'r', 'r'],
     rows,
   };
+}
+
+/**
+ * Gera parágrafo científico pronto para a seção "Materiais e Métodos" (pt-BR)
+ * para ensaio de tração uniaxial, explicitando incerteza de E, status da ruptura
+ * e base de deformação plástica verdadeira no ajuste de Hollomon (ASTM E646).
+ */
+export function buildTensileMaterialsMethodsText(
+  specimenName: string,
+  result: TensileResult,
+  options?: SingleTensileTableOptions,
+): string {
+  const modText =
+    result.youngsModulusStdErrorGPa !== null
+      ? `E = ${fmtPt(result.youngsModulusGPa, 2)} ± ${fmtPt(result.youngsModulusStdErrorGPa, 3)} GPa (regressão linear, R² = ${fmtPt(result.elasticFit.r2, 5)})`
+      : result.modulusMode === 'chord'
+        ? `módulo cordal E = ${fmtPt(result.youngsModulusGPa, 2)} GPa (ISO 527-1, incerteza não estimada)`
+        : `módulo secante E = ${fmtPt(result.youngsModulusGPa, 2)} GPa (ASTM D638, incerteza não estimada)`;
+
+  const yieldText =
+    result.yieldStrengthMPa !== null
+      ? `, limite de escoamento ${result.yieldMode === 'luders' ? 'R_eL' : 'σ_y'} = ${fmtPt(result.yieldStrengthMPa, 1)} MPa`
+      : ', sem escoamento plástico definido (comportamento frágil)';
+
+  const fractureText = result.fractureConfirmed
+    ? `alongamento na ruptura (detectada) ε_f = ${fmtPt(result.fractureStrain * 100, 2)}% (σ_f = ${fmtPt(result.fractureStressMPa, 1)} MPa)`
+    : `último ponto registrado (ruptura não confirmada) em ε = ${fmtPt(result.fractureStrain * 100, 2)}% (σ = ${fmtPt(result.fractureStressMPa, 1)} MPa)`;
+
+  const hollomonText =
+    result.hollomonFit !== null
+      ? ` O encruamento uniforme foi ajustado pela equação de Hollomon (ASTM E646) usando ${result.hollomonFit.strainBasis === 'plastic' ? 'deformação plástica verdadeira (ε_p = ε_t − σ_t / E)' : 'deformação verdadeira total (fallback)'}, obtendo K = ${fmtPt(result.hollomonFit.kMPa, 1)} MPa e n = ${fmtPt(result.hollomonFit.n, 3)} ± ${fmtPt(result.hollomonFit.nStandardError, 3)} (R² = ${fmtPt(result.hollomonFit.r2, 4)}).`
+      : '';
+
+  const toeNote =
+    result.toeShiftStrain !== 0
+      ? ' Foi aplicada correção de acomodação inicial (toe compensation, ASTM D638).'
+      : '';
+  const smoothNote = options?.smoothingEnabled
+    ? ' A curva de tensão recebeu suavização polinomial Savitzky-Golay.'
+    : '';
+
+  return `O ensaio de tração uniaxial de "${specimenName}" (ASTM E8/E8M / ISO 6892-1) forneceu ${modText}${yieldText}, limite de resistência à tração σ_UTS = ${fmtPt(result.utsMPa, 1)} MPa, ${fractureText} e módulo de tenacidade U_T = ${fmtPt(result.toughnessMJm3, 2)} MJ/m³.${hollomonText}${toeNote}${smoothNote}`;
 }

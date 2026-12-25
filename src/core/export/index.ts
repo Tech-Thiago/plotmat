@@ -12,6 +12,11 @@ export {
   type PixelDimensions,
   type PngExportOptions,
 } from './pngExport.ts';
+export {
+  computeCrc32,
+  injectPngPhysChunk,
+  readPngPhysChunk,
+} from './pngDpi.ts';
 export { exportPdfFile, type PdfExportOptions } from './pdfExport.ts';
 export {
   buildBatchResultsJson,

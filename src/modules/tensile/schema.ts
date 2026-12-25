@@ -161,6 +161,8 @@ export const defaultTensileParams: TensileParams = {
 export interface HollomonFitResult {
   /** Indica que o ajuste atendeu aos critérios físicos de encruamento uniforme. */
   applicable: true;
+  /** Base de deformação utilizada no ajuste de Hollomon: plástica verdadeira (`'plastic'`, $\varepsilon_p = \varepsilon_t - \sigma_t / E$, ASTM E646) ou total (`'total'`, fallback). */
+  strainBasis: 'plastic' | 'total';
   /** Coeficiente de resistência $K$ em `MPa`. */
   kMPa: number;
   /** Expoente de encruamento $n$ (adimensional). */
@@ -223,8 +225,8 @@ export interface TensileResult {
   youngsModulusMPa: number;
   /** Módulo de elasticidade (Young, cordal ou secante) em `GPa`. */
   youngsModulusGPa: number;
-  /** Erro padrão associado ao módulo de elasticidade em `GPa`. */
-  youngsModulusStdErrorGPa: number;
+  /** Erro padrão associado ao módulo de elasticidade em `GPa`, ou `null` quando não estimado estatisticamente (cordal/secante). */
+  youngsModulusStdErrorGPa: number | null;
   /** Deslocamento horizontal aplicado pela correção de *toe* em `mm/mm` (`0` quando desligada). */
   toeShiftStrain: number;
   /** Tensão de escoamento em `MPa` (no modo `'luders'`, corresponde ao limite inferior $R_{eL}$ conforme ISO 6892-1), ou `null` se não houver interseção/detecção. */
@@ -245,10 +247,12 @@ export interface TensileResult {
   utsMPa: number;
   /** Deformação uniforme correspondente ao pico de tensão (UTS) em `mm/mm`. */
   uniformStrain: number;
-  /** Tensão registrada no último ponto do ensaio (ruptura) em `MPa`. */
+  /** Tensão registrada no último ponto do ensaio (ou ruptura) em `MPa`. */
   fractureStressMPa: number;
-  /** Deformação registrada no último ponto do ensaio (ruptura) em `mm/mm`. */
+  /** Deformação registrada no último ponto do ensaio (ou ruptura) em `mm/mm`. */
   fractureStrain: number;
+  /** Indica se houve ruptura confirmada pós-UTS (queda brusca $\ge 25\%$ ou recorte pós-fratura), diferenciando ruptura real de ensaio interrompido. */
+  fractureConfirmed: boolean;
   /** Tensão nominal a 100% de deformação ($\varepsilon = 1{,}0$, ASTM D412), ou `null` se não atingida. */
   modulus100Mpa: number | null;
   /** Tensão nominal a 200% de deformação ($\varepsilon = 2{,}0$, ASTM D412), ou `null` se não atingida. */

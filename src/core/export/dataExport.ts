@@ -168,7 +168,11 @@ export function buildResultsSummaryCsv(
       isPt ? 'Módulo de Elasticidade (Young)' : 'Elastic Modulus (Young)',
       'E',
       formatCsvNumber(result.youngsModulusGPa, 4, locale),
-      formatCsvNumber(result.youngsModulusStdErrorGPa, 4, locale),
+      result.youngsModulusStdErrorGPa !== null
+        ? formatCsvNumber(result.youngsModulusStdErrorGPa, 4, locale)
+        : isPt
+          ? 'Não estimada'
+          : 'Not estimated',
       'GPa',
       result.modulusMode === 'chord'
         ? isPt
@@ -275,20 +279,44 @@ export function buildResultsSummaryCsv(
       isPt ? 'Deformação no UTS' : 'Strain at UTS',
     ],
     [
-      isPt ? 'Tensão na Ruptura' : 'Fracture Stress',
+      result.fractureConfirmed
+        ? isPt
+          ? 'Tensão na Ruptura (detectada)'
+          : 'Fracture Stress (detected)'
+        : isPt
+          ? 'Tensão no Último Ponto (ruptura não confirmada)'
+          : 'Last Point Stress (fracture not confirmed)',
       'σ_f',
       formatCsvNumber(result.fractureStressMPa, 4, locale),
       '',
       'MPa',
-      isPt ? 'Último ponto registrado' : 'Last recorded point',
+      result.fractureConfirmed
+        ? isPt
+          ? 'Ruptura confirmada pós-UTS'
+          : 'Confirmed post-UTS fracture'
+        : isPt
+          ? 'Último ponto registrado (ruptura não confirmada)'
+          : 'Last recorded point (fracture not confirmed)',
     ],
     [
-      isPt ? 'Deformação na Ruptura' : 'Fracture Strain',
+      result.fractureConfirmed
+        ? isPt
+          ? 'Deformação na Ruptura (detectada)'
+          : 'Fracture Strain (detected)'
+        : isPt
+          ? 'Deformação no Último Ponto (ruptura não confirmada)'
+          : 'Last Point Strain (fracture not confirmed)',
       'ε_f',
       formatCsvNumber(result.fractureStrain, 6, locale),
       '',
       'mm/mm',
-      isPt ? 'Último ponto registrado' : 'Last recorded point',
+      result.fractureConfirmed
+        ? isPt
+          ? 'Ruptura confirmada pós-UTS'
+          : 'Confirmed post-UTS fracture'
+        : isPt
+          ? 'Último ponto registrado (ruptura não confirmada)'
+          : 'Last recorded point (fracture not confirmed)',
     ],
     [
       isPt ? 'Módulo de Tenacidade' : 'Modulus of Toughness',
@@ -335,7 +363,7 @@ export function buildResultsSummaryCsv(
       '',
       result.hollomonFit !== null ? 'MPa' : '-',
       result.hollomonFit !== null
-        ? `ASTM E646 [${formatCsvNumber(result.hollomonFit.trueStrainRange[0], 5, locale)}; ${formatCsvNumber(result.hollomonFit.trueStrainRange[1], 5, locale)}] (n_pts=${result.hollomonFit.pointCount})`
+        ? `ASTM E646 (${result.hollomonFit.strainBasis === 'plastic' ? 'ε_p = ε_t − σ_t/E' : 'ε_t'}) [${formatCsvNumber(result.hollomonFit.trueStrainRange[0], 5, locale)}; ${formatCsvNumber(result.hollomonFit.trueStrainRange[1], 5, locale)}] (n_pts=${result.hollomonFit.pointCount})`
         : (result.hollomonStatus.reason ??
           (isPt
             ? 'Região plástica uniforme indisponível'

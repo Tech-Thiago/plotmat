@@ -1,4 +1,5 @@
 import { triggerBlobDownload } from './download.ts';
+import { injectPngPhysChunk } from './pngDpi.ts';
 import { prepareExportSvg } from './svgExport.ts';
 
 export type ExportDpi = 300 | 600;
@@ -92,7 +93,7 @@ export async function exportPngFile(
     ctx.fillRect(0, 0, dims.widthPx, dims.heightPx);
     ctx.drawImage(img, 0, 0, dims.widthPx, dims.heightPx);
 
-    const pngBlob = await new Promise<Blob>((resolve, reject) => {
+    const rawPngBlob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (blob) => {
           if (blob) resolve(blob);
@@ -101,6 +102,12 @@ export async function exportPngFile(
         'image/png',
       );
     });
+
+    const rawBytes = new Uint8Array(await rawPngBlob.arrayBuffer());
+    const bytesWithPhys = injectPngPhysChunk(rawBytes, dpi);
+    const copy = new Uint8Array(bytesWithPhys.length);
+    copy.set(bytesWithPhys);
+    const pngBlob = new Blob([copy.buffer], { type: 'image/png' });
 
     const finalName = fileName.endsWith('.png') ? fileName : `${fileName}.png`;
     triggerBlobDownload(pngBlob, finalName);

@@ -13,10 +13,7 @@
 
 ## 📖 O que é
 
-O **PlotMat** é uma aplicação web para plotar curvas experimentais, fazer ajuste numérico e caracterizar materiais, sem precisar instalar nada. Você sobe o arquivo que saiu direto da máquina de ensaio (EMIC, Instron, Shimadzu ou um CSV qualquer) e o PlotMat já reconhece o formato, trata os dados e devolve o gráfico, as propriedades mecânicas calculadas e os arquivos prontos para o relatório.
-
-> [!TIP]
-> Todo o processamento acontece **no seu navegador**: os dados do ensaio nunca saem da sua máquina nem passam por um servidor.
+O **PlotMat** é uma plataforma web científica para tratamento de dados, ajuste numérico e visualização de ensaios de **Caracterização de Materiais**, sem necessidade de instalação. Todo o processamento ocorre **100% localmente no navegador** — seus arquivos experimentais nunca saem da sua máquina nem passam por servidores externos.
 
 🔗 **Acesse em [plotmat.web.app](https://plotmat.web.app/)**
 
@@ -28,43 +25,44 @@ O **PlotMat** é uma aplicação web para plotar curvas experimentais, fazer aju
 
 ---
 
-## ✨ Funcionalidades
+## 🧪 Técnicas e Módulos Implementados (16 Módulos)
 
-| | |
-|---|---|
-| 📈 **Plotagem e ajuste** | Regressão linear (OLS) com $R^2$, RMSE, erro padrão da inclinação e gráfico de resíduos |
-| 🧪 **Ensaio de tração uniaxial** | Conforme **ASTM E8/E8M**, **ASTM D638**, **ISO 6892-1** e **ISO 527** |
-| 📂 **Parser tolerante** | Lê saídas de EMIC, Instron e Shimadzu, com detecção automática de encoding, delimitador e separador decimal |
-| 📐 **Propriedades calculadas** | Módulo de elasticidade, limite de escoamento (offset 0,2%), limite de resistência, deformações e módulo de tenacidade |
-| 🧹 **Suavização opcional** | Filtro de Savitzky-Golay preservando a curva bruta original |
-| 📤 **Exportação completa** | SVG, PNG (300/600 DPI), PDF vetorial, CSV (`pt-BR` ou `en-US`) e relatório em JSON |
+| # | Módulo | Slug | Principais Análises e Normas |
+|---|---|---|---|
+| 1 | **Ensaio de Tração** | `tensile` | Módulo elástico (linear, cordal ISO 527-1, secante ASTM D638), *toe compensation*, escoamento (offset 0,2%, $d\sigma/d\varepsilon = 0$, Lüders $R_{eH}/R_{eL}$), UTS, resiliência, tenacidade, curva verdadeira e Hollomon ($\varepsilon_p$, ASTM E646) |
+| 2 | **Espectroscopia UV-Vis** | `uvvis` | Absorbância, transmitância (%T), refletância difusa (%R), Kubelka–Munk $F(R)$ e *Tauc Plot* para *bandgap* óptico (direto/indireto) |
+| 3 | **Difração de Raios X (DRX)** | `xrd` | Subtração de linha de base, remoção de $K\alpha_2$ (Rachinger), detecção de picos, tamanho de cristalito (Scherrer) e microdeformação (Williamson–Hall) |
+| 4 | **Espectroscopia FTIR** | `ftir` | Conversão %T ↔ Absorbância, linha de base, identificação de bandas funcionais e comparação multi-espectro |
+| 5 | **Espectroscopia Raman** | `raman` | Correção de fluorescência/baseline, ajuste de picos (Lorentziana/Gaussiana/Voigt) e razão $I_D/I_G$ para materiais carbonosos |
+| 6 | **Luminescência** | `luminescence` | Espectros de emissão/excitação, coordenadas CIE 1931, supressão de Stern–Volmer, decaimento de tempo de vida e termoluminescência (*glow curves*) |
+| 7 | **Análise Térmica (TGA / DSC)** | `thermal` | Perda de massa ($T_{\text{onset}}, T_{\text{endset}}$, DTG), entalpia de transição ($\Delta H$), $T_g$, $T_m$, $T_c$ e cinética não isotérmica (Kissinger / Flynn–Wall–Ozawa) |
+| 8 | **TMA / DTA** | `tmadta` | Coeficiente de expansão térmica linear (CTE $\alpha$, ASTM E831), $T_g$ dilatométrica e eventos endotérmicos/exotérmicos em DTA |
+| 9 | **Reologia** | `rheology` | Curvas de fluxo (Newtoniano, Lei de Potência, Herschel–Bulkley, Bingham, Carreau) e ensaios oscilatórios ($G'$, $G''$, $\tan\delta$, *crossover*) |
+| 10 | **Viscosimetria** | `viscometry` | Copo Ford (ASTM D1200), viscosidade cinemática/dinâmica e dependência térmica de Arrhenius ($E_a$) |
+| 11 | **Ressonância Paramagnética (RPE / EPR)** | `epr` | Espectros CW-EPR (1ª derivada e absorção integrada), fator $g$ de Landé, largura pico-a-pico $\Delta B_{pp}$ e dupla integral |
+| 12 | **Tribologia & Usinagem** | `tribology` | Coeficiente de atrito (COF) e taxa de desgaste de Archard (ASTM G99), equação de vida de ferramenta de Taylor (ISO 3685) e desgaste de flanco $V_B(t)$ |
+| 13 | **Ajuste Geral XY & Incerteza** | `xyfit` | Regressão OLS/WLS (linear e polinomial), balanço de incertezas Tipo A + Tipo B e propagação analítica **ISO GUM (JCGM 100:2008)** |
+| 14 | **Ensaios Mecânicos Complementares** | `mechtests` | Fadiga S–N (Basquin, ASTM E739), transição dúctil–frágil Charpy DBTT ($\tanh$, ASTM E23) e perfil de microdureza / camada cementada (ISO 2639 / ASTM E140) |
+| 15 | **Propriedades Elétricas & Magnéticas** | `electromag` | Curvas $I\text{–}V$ (ôhmico ASTM F43/B193 e varistor IEEE C62.11), condutividade elétrica Arrhenius ($E_a$) e laços de histerese magnética $M\text{–}H / B\text{–}H$ (ASTM A773) |
+| 16 | **Corrosão & Eletroquímica** | `electrochem` | Extrapolação de Tafel e taxa de corrosão (ASTM G102/G59), passivação e pite (ASTM G61) e EIS Randles–CPE (Nyquist & Bode via CNLS Levenberg–Marquardt, ASTM G106) |
 
 ---
 
-## 🚀 Como usar
+## ✨ Recursos Transversais
 
-```
-1. Acesse plotmat.web.app
-2. Envie o arquivo do ensaio (ou cole os dados manualmente)
-3. Confira as unidades e a geometria do corpo de prova detectadas
-4. Veja o gráfico, os parâmetros calculados e os resíduos do ajuste
-5. Exporte a figura e os dados no formato que precisar
-```
+- **Processamento 100% local**: leitura de arquivos (`.csv`, `.txt`, `.tsv`, `.dat`, `.xy`, `.jdx`, `.xlsx`, `.xls`) com detecção automática de encoding, delimitador (incluindo prioridade para `;` e `\t` em CSV PT-BR) e separador decimal.
+- **Figuras prontas para publicação**: gráficos SVG vetoriais com posicionamento automático anti-colisão de rótulos e caixas resumo, zoom interativo e exportação em **SVG** e **PNG 300 / 600 DPI** com gravação do chunk físico `pHYs` (DPI real em pixels/metro com CRC32 IEEE 802.3).
+- **Dados e tabelas científicas**: exportação de CSV com cabeçalho de metadados reprodutíveis (`#`), tabelas **TSV** (Word/Excel), tabelas **LaTeX** (`booktabs` com escape Unicode automático) e parágrafo pronto para **Materiais e Métodos (pt-BR)**.
+- **Diagnósticos automáticos**: alertas estruturados para artefatos experimentais, qualidade de ajuste ($R^2$, $\chi^2_{\text{red}}$) e limites de aplicabilidade física.
 
-<details>
-<summary>🧭 Quer adicionar uma nova técnica experimental?</summary>
-<br>
-
-O PlotMat é construído em módulos independentes (`src/modules/`), registrados em um contrato genérico (`TechniqueModule`). O ensaio de tração é o primeiro módulo disponível; a arquitetura já está preparada para incorporar UV-Vis, DRX, FTIR e TGA.
-</details>
+> [!NOTE]
+> **Escopo normativo:** O PlotMat implementa os modelos matemáticos, constantes físicas e equações de análise de dados descritos nas normas ASTM e ISO referenciadas. A conformidade do ensaio experimental, calibração instrumental e preparação dos corpos de prova é responsabilidade do laboratório e do pesquisador.
 
 ---
 
 ## 🛠️ Tecnologia
 
-Construído em **React 19**, **TypeScript** e **Vite**, com `d3-scale` para os gráficos, `KaTeX` para a notação matemática, `jsPDF` e `svg2pdf.js` para exportação vetorial. Aplicação **100% client-side**, hospedada no **Firebase Hosting** — sem backend, sem banco de dados e sem autenticação.
-
-Suíte de validação numérica automatizada com **Vitest**, cobrindo o motor de cálculo, o parser e as rotinas de exportação.
+Construído em **React 19**, **TypeScript** e **Vite**, com `d3-scale` para eixos lineares e logarítmicos, `KaTeX` para renderização matemática, `jsPDF` e `svg2pdf.js` para exportação vetorial e suíte de testes automatizados com **Vitest**.
 
 ---
 

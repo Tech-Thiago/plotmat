@@ -22,6 +22,7 @@ import {
   buildIndividualSpecimensTableData,
   buildReplicatesTensileTableData,
   buildSingleTensileTableData,
+  buildTensileMaterialsMethodsText,
   type ReplicateSpecimenTableInput,
   type SingleTensileTableOptions,
 } from './tableAdapters.ts';
@@ -47,6 +48,7 @@ export {
   buildIndividualSpecimensTableData,
   buildReplicatesTensileTableData,
   buildSingleTensileTableData,
+  buildTensileMaterialsMethodsText,
   computeTensile,
   defaultTensileParams,
   tensileMethodology,

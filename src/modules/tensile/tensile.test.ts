@@ -371,13 +371,16 @@ describe('modules/tensile — Bloco 2 (Física Avançada)', () => {
       stresses.push(E * eps);
     }
 
-    // Trecho plástico uniforme seguindo exatamente sigma_v = K * eps_v^n até eps_v = 0,22
+    // Trecho plástico uniforme seguindo exatamente sigma_t = K * eps_p^n (ASTM E646, eps_t = eps_p + sigma_t / E)
     const plasticPoints = 80;
     const epsVStart = 0.0055;
+    const epsPStart = Math.max(0.003, epsVStart - K * Math.pow(epsVStart, n) / E);
+    const epsPEnd = trueUniformTarget - (K * Math.pow(trueUniformTarget, n)) / E;
     for (let i = 0; i < plasticPoints; i += 1) {
-      const epsV =
-        epsVStart + (i / (plasticPoints - 1)) * (trueUniformTarget - epsVStart);
-      const sigmaV = K * Math.pow(epsV, n);
+      const epsP =
+        epsPStart + (i / (plasticPoints - 1)) * (epsPEnd - epsPStart);
+      const sigmaV = K * Math.pow(epsP, n);
+      const epsV = epsP + sigmaV / E;
       const epsEng = Math.exp(epsV) - 1;
       const sigmaEng = sigmaV / (1 + epsEng);
       strains.push(epsEng);
@@ -401,12 +404,13 @@ describe('modules/tensile — Bloco 2 (Física Avançada)', () => {
 
     expect(result.hollomonFit).not.toBeNull();
     const fit = result.hollomonFit!;
+    expect(fit.strainBasis).toBe('plastic');
     expect(Math.abs(fit.kMPa - K) / K).toBeLessThan(1e-5);
     expect(Math.abs(fit.n - n) / n).toBeLessThan(1e-5);
     expect(fit.r2).toBeGreaterThan(0.999999);
     expect(fit.pointCount).toBe(plasticPoints);
     expect(fit.predictedTrueCurve.x.length).toBeGreaterThanOrEqual(50);
-    expect(result.trueUniformStrain).toBeCloseTo(trueUniformTarget, 6);
+    expect(result.trueUniformStrain).toBeCloseTo(trueUniformTarget, 3);
   });
 
   it('valida Módulo de Resiliência (U_r) contra sigma_0.2² / (2E) no caso bilinear (erro relativo < 1e-6)', () => {
@@ -612,5 +616,118 @@ describe('modules/tensile — Bloco 2 (Física Avançada)', () => {
           w.level === 'info' && w.code === 'SG_SMOOTHING_SKIPPED_SHORT_SERIES',
       ),
     ).toBe(true);
+  });
+});
+
+describe('modules/tensile — Rigor Metrológico (ASTM E8 / E111 / E646)', () => {
+  it('retorna youngsModulusStdErrorGPa = null (nunca 0) nos modos cordal e secante', () => {
+    const strains = [0, 0.0005, 0.001, 0.002, 0.0025, 0.005, 0.01, 0.02];
+    const stresses = [0, 15, 30, 58, 70, 120, 180, 220];
+
+    const chordRes = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+        sampleName: 'Polímero Cordal',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.0025],
+        modulusMode: 'chord',
+        chordRange: [0.0005, 0.0025],
+      },
+    );
+    expect(chordRes.youngsModulusStdErrorGPa).toBeNull();
+
+    const secantRes = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: strains,
+        rawY: stresses,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+        sampleName: 'Polímero Secante',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.0025],
+        modulusMode: 'secant',
+        secantStrain: 0.01,
+      },
+    );
+    expect(secantRes.youngsModulusStdErrorGPa).toBeNull();
+  });
+
+  it('detecta deformação fora de ordem e duplicidades sem reordenar silenciosamente os dados originais', () => {
+    const rawX = [0, 0.001, 0.001, 0.0008, 0.002, 0.003, 0.005];
+    const rawY = [0, 200, 202, 160, 400, 415, 430];
+
+    const result = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX,
+        rawY,
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.002],
+      },
+    );
+
+    expect(result.rawSeries.x).toEqual(rawX);
+    expect(result.processedSeries.x).toEqual(rawX);
+    expect(
+      result.warnings.some(
+        (w) => w.level === 'warning' && w.code === 'STRAIN_NON_MONOTONIC',
+      ),
+    ).toBe(true);
+    expect(
+      result.warnings.some(
+        (w) => w.level === 'info' && w.code === 'STRAIN_DUPLICATES_DETECTED',
+      ),
+    ).toBe(true);
+  });
+
+  it('diferencia último ponto sem queda pós-UTS (fractureConfirmed = false) de ruptura confirmada (fractureConfirmed = true)', () => {
+    const interruptedRes = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: [0, 0.001, 0.002, 0.01, 0.03, 0.05],
+        rawY: [0, 200, 400, 450, 500, 520],
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.002],
+      },
+    );
+    expect(interruptedRes.fractureConfirmed).toBe(false);
+    expect(
+      interruptedRes.warnings.some((w) => w.code === 'FRACTURE_NOT_CONFIRMED'),
+    ).toBe(true);
+
+    const fracturedRes = computeTensile(
+      {
+        inputMode: 'stress-strain',
+        rawX: [0, 0.001, 0.002, 0.01, 0.03, 0.05, 0.06],
+        rawY: [0, 200, 400, 450, 520, 480, 120],
+        xUnit: 'mm/mm',
+        yUnit: 'MPa',
+      },
+      {
+        ...defaultTensileParams,
+        elasticRange: [0, 0.002],
+      },
+    );
+    expect(fracturedRes.fractureConfirmed).toBe(true);
+    expect(
+      fracturedRes.warnings.some((w) => w.code === 'FRACTURE_NOT_CONFIRMED'),
+    ).toBe(false);
   });
 });

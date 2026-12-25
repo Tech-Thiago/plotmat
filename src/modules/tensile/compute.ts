@@ -869,6 +869,31 @@ export function computeTensile(
   const converted = convertInputToEngineering(input);
   const { strain: rawStrain, stress: rawStress } = converted;
 
+  // Validação de monotonicidade da deformação sem reordenar os dados originais
+  let nonMonotonicCount = 0;
+  let duplicateStrainCount = 0;
+  for (let i = 1; i < rawStrain.length; i += 1) {
+    if (rawStrain[i] < rawStrain[i - 1]) {
+      nonMonotonicCount += 1;
+    } else if (rawStrain[i] === rawStrain[i - 1]) {
+      duplicateStrainCount += 1;
+    }
+  }
+  if (nonMonotonicCount > 0) {
+    warnings.push({
+      level: 'warning',
+      code: 'STRAIN_NON_MONOTONIC',
+      message: `Detectada(s) ${nonMonotonicCount} regressão(ões) de deformação fora de ordem na curva original; a ordem sequencial dos dados foi preservada sem reordenação silenciosa.`,
+    });
+  }
+  if (duplicateStrainCount > 0) {
+    warnings.push({
+      level: 'info',
+      code: 'STRAIN_DUPLICATES_DETECTED',
+      message: `Detectado(s) ${duplicateStrainCount} ponto(s) consecutivo(s) com deformação duplicada na curva de entrada.`,
+    });
+  }
+
   const rawSeries: SeriesData = {
     name: input.sampleName ? `${input.sampleName} (Bruta)` : 'Curva Bruta',
     x: [...rawStrain],
@@ -1115,7 +1140,8 @@ export function computeTensile(
 
   // Determinação do módulo elástico segundo modulusMode
   let youngsModulusMPa = elasticFit.slope;
-  let youngsModulusStdErrorGPa = elasticFit.slopeStandardError / 1000;
+  let youngsModulusStdErrorGPa: number | null =
+    elasticFit.slopeStandardError / 1000;
   let modulusLine = {
     x1: elasticFit.range[0],
     y1: elasticFit.slope * elasticFit.range[0] + elasticFit.intercept,
@@ -1129,7 +1155,7 @@ export function computeTensile(
     const s2 = interpolateYAtX(processedStrain, processedStress, e2);
     if (s1 !== null && s2 !== null && s2 > s1) {
       youngsModulusMPa = (s2 - s1) / (e2 - e1);
-      youngsModulusStdErrorGPa = 0;
+      youngsModulusStdErrorGPa = null;
       modulusLine = { x1: e1, y1: s1, x2: e2, y2: s2 };
     } else {
       warnings.push({
@@ -1143,7 +1169,7 @@ export function computeTensile(
     const sS = interpolateYAtX(processedStrain, processedStress, es);
     if (sS !== null && sS > 0) {
       youngsModulusMPa = sS / es;
-      youngsModulusStdErrorGPa = 0;
+      youngsModulusStdErrorGPa = null;
       modulusLine = { x1: 0, y1: 0, x2: es, y2: sS };
     } else {
       warnings.push({
@@ -1160,6 +1186,30 @@ export function computeTensile(
   const lastIdx = processedStrain.length - 1;
   const fractureStrain = processedStrain[lastIdx];
   const fractureStressMPa = processedStress[lastIdx];
+
+  // Diferencia ruptura confirmada pós-UTS de último ponto sem queda brusca
+  let hasSuddenDropPostUts = false;
+  if (utsMPa > 0 && utsIdx < lastIdx) {
+    if ((utsMPa - fractureStressMPa) / utsMPa >= 0.25) {
+      hasSuddenDropPostUts = true;
+    } else {
+      for (let i = utsIdx + 1; i <= lastIdx; i += 1) {
+        if ((processedStress[i - 1] - processedStress[i]) / utsMPa >= 0.25) {
+          hasSuddenDropPostUts = true;
+          break;
+        }
+      }
+    }
+  }
+  const fractureConfirmed = trimmedPostFracturePoints > 0 || hasSuddenDropPostUts;
+  if (!fractureConfirmed) {
+    warnings.push({
+      level: 'info',
+      code: 'FRACTURE_NOT_CONFIRMED',
+      message:
+        'A curva termina sem queda brusca de tensão pós-UTS (≥ 25%); o último ponto registrado não confirma ruptura do corpo de prova.',
+    });
+  }
 
   // Reta auxiliar de escoamento (mantida sempre válida para plotagem)
   const offsetSlope = youngsModulusMPa;
@@ -1403,6 +1453,8 @@ export function computeTensile(
     const [minTrueStrain, maxTrueStrain] = hollomonBounds;
     const validEpsV: number[] = [];
     const validSigmaV: number[] = [];
+    const validEpsP: number[] = [];
+    const validSigmaP: number[] = [];
 
     for (let i = 0; i < trueStrain.length; i += 1) {
       const ev = trueStrain[i];
@@ -1415,20 +1467,58 @@ export function computeTensile(
       ) {
         validEpsV.push(ev);
         validSigmaV.push(sv);
+        if (youngsModulusMPa > 0) {
+          const ep = ev - sv / youngsModulusMPa;
+          if (ep > 0) {
+            validEpsP.push(ep);
+            validSigmaP.push(sv);
+          }
+        }
       }
     }
 
-    const domainMin = validEpsV.length > 0 ? Math.min(...validEpsV) : 0;
-    const domainMax = validEpsV.length > 0 ? Math.max(...validEpsV) : 0;
-    const plasticSpan = domainMax - domainMin;
+    const plasticSpanP =
+      validEpsP.length > 0
+        ? Math.max(...validEpsP) - Math.min(...validEpsP)
+        : 0;
+    const totalSpanV =
+      validEpsV.length > 0
+        ? Math.max(...validEpsV) - Math.min(...validEpsV)
+        : 0;
 
-    if (validEpsV.length < 8 || plasticSpan < 0.01) {
+    let strainBasis: 'plastic' | 'total' = 'plastic';
+    let fitEps = validEpsP;
+    let fitSigma = validSigmaP;
+    let domainMin = validEpsP.length > 0 ? Math.min(...validEpsP) : 0;
+    let domainMax = validEpsP.length > 0 ? Math.max(...validEpsP) : 0;
+    let plasticSpan = plasticSpanP;
+
+    if (
+      !(validEpsP.length >= 8 && plasticSpanP >= 0.01) &&
+      validEpsV.length >= 8 &&
+      totalSpanV >= 0.01
+    ) {
+      strainBasis = 'total';
+      fitEps = validEpsV;
+      fitSigma = validSigmaV;
+      domainMin = Math.min(...validEpsV);
+      domainMax = Math.max(...validEpsV);
+      plasticSpan = totalSpanV;
+      warnings.push({
+        level: 'warning',
+        code: 'HOLLOMON_ELASTIC_CORRECTION_FALLBACK',
+        message:
+          'A subtração da parcela elástica (ε_p = ε_t − σ_t/E) reduziu a faixa plástica abaixo do mínimo; ajuste de Hollomon realizado sobre deformação verdadeira total (ε_t) como fallback.',
+      });
+    }
+
+    if (fitEps.length < 8 || plasticSpan < 0.01) {
       markHollomonNotApplicable(
-        `Região plástica uniforme insuficiente para ajuste de Hollomon (${validEpsV.length} pontos, Δε_v = ${plasticSpan.toFixed(4)} mm/mm; mínimo exigido: 8 pontos e Δε_v ≥ 0,01).`,
+        `Região plástica uniforme insuficiente para ajuste de Hollomon (${fitEps.length} pontos, Δε_p = ${plasticSpan.toFixed(4)} mm/mm; mínimo exigido: 8 pontos e Δε_p ≥ 0,01).`,
       );
     } else {
-      const lnX = validEpsV.map(Math.log);
-      const lnY = validSigmaV.map(Math.log);
+      const lnX = fitEps.map(Math.log);
+      const lnY = fitSigma.map(Math.log);
       try {
         const logFit = linearRegression(lnX, lnY);
         const n = logFit.slope;
@@ -1450,15 +1540,21 @@ export function computeTensile(
           const predX: number[] = [];
           const predY: number[] = [];
           for (let k = 0; k < sampleCount; k += 1) {
-            const ev =
+            const ep =
               domainMin +
               ((domainMax - domainMin) * k) / (sampleCount - 1);
-            predX.push(ev);
-            predY.push(kMPa * Math.pow(ev, n));
+            const st = kMPa * Math.pow(ep, n);
+            const et =
+              strainBasis === 'plastic' && youngsModulusMPa > 0
+                ? ep + st / youngsModulusMPa
+                : ep;
+            predX.push(et);
+            predY.push(st);
           }
 
           hollomonFit = {
             applicable: true,
+            strainBasis,
             kMPa,
             n,
             nStandardError,
@@ -1506,6 +1602,7 @@ export function computeTensile(
     uniformStrain,
     fractureStressMPa,
     fractureStrain,
+    fractureConfirmed,
     modulus100Mpa,
     modulus200Mpa,
     modulus300Mpa,

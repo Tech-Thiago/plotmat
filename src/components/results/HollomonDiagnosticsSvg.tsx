@@ -305,7 +305,7 @@ export function HollomonDiagnosticsSvg({
           })}
 
           <SciText
-            text="ln(ε_v)"
+            text={hollomonFit.strainBasis === 'plastic' ? 'ln(ε_{p})' : 'ln(ε_{v})'}
             x={MARGIN.left + INNER_W / 2}
             y={HEIGHT - 8}
             textAnchor="middle"
@@ -480,7 +480,7 @@ export function HollomonDiagnosticsSvg({
           })}
 
           <SciText
-            text="ln(ε_v)"
+            text={hollomonFit.strainBasis === 'plastic' ? 'ln(ε_{p})' : 'ln(ε_{v})'}
             x={MARGIN.left + INNER_W / 2}
             y={HEIGHT - 8}
             textAnchor="middle"
