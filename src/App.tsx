@@ -88,6 +88,11 @@ import {
   type ElectromagComparisonEntry,
   type ElectromagSamplePreset,
 } from './modules/electromag/index.ts';
+import {
+  electrochemMethodology,
+  type ElectrochemComparisonEntry,
+  type ElectrochemSamplePreset,
+} from './modules/electrochem/index.ts';
 import { tensileModule } from './modules/tensile/index.ts';
 import {
   uvvisMethodology,
@@ -111,6 +116,7 @@ import { useTribologyWorkspace } from './hooks/useTribologyWorkspace.ts';
 import { useXyFitWorkspace } from './hooks/useXyFitWorkspace.ts';
 import { useMechTestsWorkspace } from './hooks/useMechTestsWorkspace.ts';
 import { useElectromagWorkspace } from './hooks/useElectromagWorkspace.ts';
+import { useElectrochemWorkspace } from './hooks/useElectrochemWorkspace.ts';
 import {
   useTensileWorkspace,
   type SpecimenSession,
@@ -244,6 +250,15 @@ import {
   type ElectromagPlotDisplayOptions,
 } from './components/electromag/index.ts';
 import {
+  DEFAULT_ELECTROCHEM_PLOT_OPTIONS,
+  ElectrochemDataTable,
+  ElectrochemExportPanel,
+  ElectrochemParamsPanel,
+  ElectrochemPlotSvg,
+  ElectrochemResultsCards,
+  type ElectrochemPlotDisplayOptions,
+} from './components/electrochem/index.ts';
+import {
   DEFAULT_PUBLICATION_CONFIG,
   ExportPanel,
   type PublicationPlotConfig as ExportFigureConfig,
@@ -311,6 +326,7 @@ type TribologyBottomTabId = 'details' | 'export' | 'methodology';
 type XyFitBottomTabId = 'details' | 'export' | 'methodology';
 type MechTestsBottomTabId = 'details' | 'export' | 'methodology';
 type ElectromagBottomTabId = 'details' | 'export' | 'methodology';
+type ElectrochemBottomTabId = 'details' | 'export' | 'methodology';
 type UvVisBottomTabId = 'details' | 'export' | 'methodology';
 type ThermalBottomTabId = 'events' | 'export' | 'methodology';
 
@@ -443,6 +459,7 @@ export function App() {
   const xyfitSvgRef = useRef<SVGSVGElement>(null);
   const mechtestsSvgRef = useRef<SVGSVGElement>(null);
   const electromagSvgRef = useRef<SVGSVGElement>(null);
+  const electrochemSvgRef = useRef<SVGSVGElement>(null);
   const thermalSvgRef = useRef<SVGSVGElement>(null);
   const thermalKineticsSvgRef = useRef<SVGSVGElement>(null);
   const kineticsFileInputRef = useRef<HTMLInputElement>(null);
@@ -605,6 +622,16 @@ export function App() {
     useState<ElectromagBottomTabId>('details');
   const [electromagDragDepth, setElectromagDragDepth] = useState(0);
 
+  const electrochemWorkspace = useElectrochemWorkspace();
+  const [electrochemPlotOptions, setElectrochemPlotOptions] =
+    useState<ElectrochemPlotDisplayOptions>(() => ({
+      ...DEFAULT_ELECTROCHEM_PLOT_OPTIONS,
+      axisLimits: { ...DEFAULT_ELECTROCHEM_PLOT_OPTIONS.axisLimits },
+    }));
+  const [electrochemActiveTab, setElectrochemActiveTab] =
+    useState<ElectrochemBottomTabId>('details');
+  const [electrochemDragDepth, setElectrochemDragDepth] = useState(0);
+
   const isUvVis = selectedTechniqueId === 'uvvis';
   const isXrd = selectedTechniqueId === 'xrd';
   const isFtir = selectedTechniqueId === 'ftir';
@@ -619,6 +646,7 @@ export function App() {
   const isXyFit = selectedTechniqueId === 'xyfit';
   const isMechTests = selectedTechniqueId === 'mechtests';
   const isElectromag = selectedTechniqueId === 'electromag';
+  const isElectrochem = selectedTechniqueId === 'electrochem';
   const activeSessionCount = isUvVis
     ? uvvisWorkspace.specimens.length
     : isXrd
@@ -645,7 +673,9 @@ export function App() {
                           ? mechtestsWorkspace.samples.length
                           : isElectromag
                             ? electromagWorkspace.samples.length
-                            : isThermal
+                            : isElectrochem
+                              ? electrochemWorkspace.samples.length
+                              : isThermal
                           ? thermalWorkspace.specimens.length
                           : specimens.length;
 
@@ -817,6 +847,17 @@ export function App() {
         axisLimits: { ...DEFAULT_ELECTROMAG_PLOT_OPTIONS.axisLimits },
       });
       setElectromagActiveTab('details');
+      setConfirmNewSessionOpen(false);
+      return;
+    }
+
+    if (isElectrochem) {
+      electrochemWorkspace.clearAllSamples();
+      setElectrochemPlotOptions({
+        ...DEFAULT_ELECTROCHEM_PLOT_OPTIONS,
+        axisLimits: { ...DEFAULT_ELECTROCHEM_PLOT_OPTIONS.axisLimits },
+      });
+      setElectrochemActiveTab('details');
       setConfirmNewSessionOpen(false);
       return;
     }
@@ -1669,6 +1710,66 @@ export function App() {
     const files = Array.from(e.dataTransfer.files ?? []);
     if (files.length > 0) {
       void handleElectromagFilesAdded(files);
+    }
+  };
+
+  const handleElectrochemFilesAdded = async (files: File[]) => {
+    const wasEmpty = electrochemWorkspace.samples.length === 0;
+    const added = await electrochemWorkspace.addFiles(files);
+    if (added.length === 0) return;
+    if (wasEmpty) {
+      const first = added[0];
+      setElectrochemPlotOptions((prev) => ({
+        ...prev,
+        title: first.name,
+        axisLimits: { ...DEFAULT_ELECTROCHEM_PLOT_OPTIONS.axisLimits },
+      }));
+      setElectrochemActiveTab('details');
+    }
+  };
+
+  const handleSelectElectrochemSample = (preset: ElectrochemSamplePreset) => {
+    const created = electrochemWorkspace.loadSamplePreset(preset);
+    setElectrochemPlotOptions((prev) => ({
+      ...prev,
+      title: created[0]?.name ?? preset.name,
+      eisView: 'nyquist',
+      axisLimits: { ...DEFAULT_ELECTROCHEM_PLOT_OPTIONS.axisLimits },
+    }));
+    setElectrochemActiveTab('details');
+  };
+
+  const electrochemComparisonEntries: ElectrochemComparisonEntry[] = useMemo(
+    () =>
+      electrochemWorkspace.samples
+        .filter((s) => s.visible && s.result !== null)
+        .map((s) => ({
+          sampleName: s.name,
+          result: s.result!,
+        })),
+    [electrochemWorkspace.samples],
+  );
+
+  const handleElectrochemDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setElectrochemDragDepth((d) => d + 1);
+  };
+
+  const handleElectrochemDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+  };
+
+  const handleElectrochemDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setElectrochemDragDepth((d) => Math.max(0, d - 1));
+  };
+
+  const handleElectrochemDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setElectrochemDragDepth(0);
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length > 0) {
+      void handleElectrochemFilesAdded(files);
     }
   };
 
@@ -3351,6 +3452,206 @@ export function App() {
 
                     {electromagActiveTab === 'methodology' && (
                       <MethodologyPanel methodology={electromagMethodology} />
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )
+        ) : isElectrochem ? (
+          !electrochemWorkspace.activeSample ? (
+            <WelcomeLanding
+              techniqueId="electrochem"
+              onFilesSelected={(files) => {
+                void handleElectrochemFilesAdded(files);
+              }}
+              onSelectSample={handleSelectSample}
+              onSelectElectrochemSample={handleSelectElectrochemSample}
+            />
+          ) : (
+            <div
+              onDragEnter={handleElectrochemDragEnter}
+              onDragOver={handleElectrochemDragOver}
+              onDragLeave={handleElectrochemDragLeave}
+              onDrop={handleElectrochemDrop}
+              className={`relative grid grid-cols-1 gap-4 rounded-xl transition-colors lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start ${
+                electrochemDragDepth > 0
+                  ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-sky-400'
+                  : ''
+              }`}
+            >
+              {electrochemDragDepth > 0 && (
+                <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-blue-500 bg-blue-50/80 backdrop-blur-[1px] dark:border-sky-400 dark:bg-sky-950/70">
+                  <div className="rounded-lg border border-blue-200 bg-white px-5 py-3 text-sm font-semibold text-blue-700 shadow-sm dark:border-sky-800 dark:bg-[#111827] dark:text-sky-300">
+                    Solte o arquivo CSV/TXT para carregar em Corrosão & Eletroquímica
+                  </div>
+                </div>
+              )}
+
+              <aside className="space-y-3">
+                <SpecimensListPanel
+                  specimens={electrochemWorkspace.samples.map((s) => ({
+                    id: s.id,
+                    name: s.name,
+                    fileName: s.fileName,
+                    color: s.color,
+                    visible: s.visible,
+                    includeInStats: true,
+                  }))}
+                  activeSpecimenId={electrochemWorkspace.activeSample.id}
+                  onSelect={(id) => electrochemWorkspace.setActiveSampleId(id)}
+                  onAddFiles={(files) => {
+                    void handleElectrochemFilesAdded(files);
+                  }}
+                  onCycleColor={electrochemWorkspace.cycleSampleColor}
+                  onRename={electrochemWorkspace.renameSample}
+                  onToggleVisible={electrochemWorkspace.toggleSampleVisibility}
+                  onToggleIncludeInStats={() => {}}
+                  onRemove={electrochemWorkspace.removeSample}
+                  onClearAll={handleRequestNewSession}
+                />
+
+                <ElectrochemParamsPanel
+                  params={electrochemWorkspace.activeSample.params}
+                  onChangeParams={(nextParams) =>
+                    electrochemWorkspace.updateSampleParams(
+                      electrochemWorkspace.activeSample!.id,
+                      nextParams,
+                    )
+                  }
+                  onSelectPreset={handleSelectElectrochemSample}
+                  parsedTable={electrochemWorkspace.activeSample.parsedTable}
+                  hasRawText={electrochemWorkspace.activeSample.rawText !== null}
+                  xColIndex={electrochemWorkspace.activeSample.xColIndex}
+                  yColIndex={electrochemWorkspace.activeSample.yColIndex}
+                  zColIndex={electrochemWorkspace.activeSample.zColIndex}
+                  onChangeColumns={(nx, ny, nz) =>
+                    electrochemWorkspace.updateSampleColumns(
+                      electrochemWorkspace.activeSample!.id,
+                      nx,
+                      ny,
+                      nz,
+                    )
+                  }
+                  delimiterOverride={
+                    electrochemWorkspace.activeSample.delimiterOverride
+                  }
+                  decimalOverride={
+                    electrochemWorkspace.activeSample.decimalOverride
+                  }
+                  onChangeParseOverrides={(delim, dec) =>
+                    electrochemWorkspace.updateSampleParseOverrides(
+                      electrochemWorkspace.activeSample!.id,
+                      delim,
+                      dec,
+                    )
+                  }
+                  eisView={electrochemPlotOptions.eisView}
+                  onChangeEisView={(nextView) =>
+                    setElectrochemPlotOptions((prev) => ({
+                      ...prev,
+                      eisView: nextView,
+                      axisLimits: { ...DEFAULT_ELECTROCHEM_PLOT_OPTIONS.axisLimits },
+                    }))
+                  }
+                />
+              </aside>
+
+              <div className="min-w-0 space-y-3.5">
+                {electrochemWorkspace.activeSample.result ? (
+                  <ElectrochemResultsCards
+                    sampleName={electrochemWorkspace.activeSample.name}
+                    result={electrochemWorkspace.activeSample.result}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200">
+                    {electrochemWorkspace.activeSample.computeError ??
+                      'Não foi possível processar esta análise.'}
+                  </div>
+                )}
+
+                {electrochemWorkspace.activeSample.result && (
+                  <ElectrochemPlotSvg
+                    ref={electrochemSvgRef}
+                    result={electrochemWorkspace.activeSample.result}
+                    color={electrochemWorkspace.activeSample.color}
+                    options={electrochemPlotOptions}
+                    onChangeOptions={setElectrochemPlotOptions}
+                    activeSampleName={electrochemWorkspace.activeSample.name}
+                  />
+                )}
+
+                <section className="overflow-hidden rounded-lg border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-[#111827]">
+                  <div
+                    role="tablist"
+                    aria-label="Ferramentas complementares de Corrosão e Eletroquímica"
+                    className="flex flex-wrap border-b border-slate-200/80 bg-slate-50/70 px-2 pt-1.5 dark:border-slate-800 dark:bg-[#1A2234]/40"
+                  >
+                    {(
+                      [
+                        { id: 'details', label: 'Resultados & Diagnóstico' },
+                        { id: 'export', label: 'Exportar' },
+                        { id: 'methodology', label: 'Metodologia & Normas' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = electrochemActiveTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setElectrochemActiveTab(tab.id)}
+                          className={`relative cursor-pointer px-4 py-2.5 text-base font-semibold transition-colors ${
+                            active
+                              ? 'border-b-2 border-blue-600 text-blue-700 dark:border-sky-400 dark:text-sky-400'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-4">
+                    {electrochemActiveTab === 'details' &&
+                      (electrochemWorkspace.activeSample.result ? (
+                        <ElectrochemDataTable
+                          sampleName={electrochemWorkspace.activeSample.name}
+                          result={electrochemWorkspace.activeSample.result}
+                          comparisonEntries={electrochemComparisonEntries}
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          {electrochemWorkspace.activeSample.computeError ??
+                            'Corrija os dados de entrada para visualizar o diagnóstico.'}
+                        </p>
+                      ))}
+
+                    {electrochemActiveTab === 'export' &&
+                      (electrochemWorkspace.activeSample.result ? (
+                        <ElectrochemExportPanel
+                          svgRef={electrochemSvgRef}
+                          sampleName={electrochemWorkspace.activeSample.name}
+                          result={electrochemWorkspace.activeSample.result}
+                          comparisonEntries={electrochemComparisonEntries}
+                          title={electrochemPlotOptions.title}
+                          onChangeTitle={(nextTitle) =>
+                            setElectrochemPlotOptions((prev) => ({
+                              ...prev,
+                              title: nextTitle,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                          Corrija os dados de entrada para habilitar a exportação.
+                        </p>
+                      ))}
+
+                    {electrochemActiveTab === 'methodology' && (
+                      <MethodologyPanel methodology={electrochemMethodology} />
                     )}
                   </div>
                 </section>

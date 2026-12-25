@@ -6,6 +6,10 @@ import {
   type ElectromagSamplePreset,
 } from '../../modules/electromag/index.ts';
 import {
+  ELECTROCHEM_SAMPLE_PRESETS,
+  type ElectrochemSamplePreset,
+} from '../../modules/electrochem/index.ts';
+import {
   EPR_SAMPLE_PRESETS,
   type EprSamplePreset,
 } from '../../modules/epr/index.ts';
@@ -84,6 +88,7 @@ export interface WelcomeLandingProps {
   onSelectXyFitSample?: (preset: XyFitSamplePreset) => void;
   onSelectMechTestsSample?: (preset: MechTestsSamplePreset) => void;
   onSelectElectromagSample?: (preset: ElectromagSamplePreset) => void;
+  onSelectElectrochemSample?: (preset: ElectrochemSamplePreset) => void;
 }
 
 /**
@@ -112,6 +117,7 @@ export function WelcomeLanding({
   onSelectXyFitSample,
   onSelectMechTestsSample,
   onSelectElectromagSample,
+  onSelectElectrochemSample,
 }: WelcomeLandingProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -129,6 +135,7 @@ export function WelcomeLanding({
   const isXyFit = techniqueId === 'xyfit';
   const isMechTests = techniqueId === 'mechtests';
   const isElectromag = techniqueId === 'electromag';
+  const isElectrochem = techniqueId === 'electrochem';
 
   const handleFileList = (fileList: FileList | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
@@ -177,7 +184,9 @@ export function WelcomeLanding({
                                         ? 'Ensaios Mecânicos Complementares (Fadiga S–N · Charpy · Dureza)'
                                         : isElectromag
                                           ? 'Propriedades Elétricas & Magnéticas (I–V · Arrhenius · Histerese M–H)'
-                                          : 'Carregar ensaio experimental'}
+                                          : isElectrochem
+                                            ? 'Corrosão & Eletroquímica (Tafel · Passivação & Pite · EIS Randles-CPE)'
+                                            : 'Carregar ensaio experimental'}
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               {isUvVis
@@ -208,7 +217,9 @@ export function WelcomeLanding({
                                         ? 'Importe dados de fadiga S–N (Tensão × Ciclos — ASTM E739), impacto Charpy (Temperatura × Energia — ASTM E23) ou perfil de microdureza (Distância × Dureza — ISO 2639 / ASTM E140), ou carregue um dos 3 exemplos calibrados.'
                                         : isElectromag
                                           ? 'Importe curvas corrente–tensão I–V (Ôhmico / Varistor), condutividade elétrica Arrhenius (T × σ) ou laços de histerese magnética M–H / B–H preservando a ordem sequencial, ou carregue um dos 4 exemplos calibrados.'
-                                          : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
+                                          : isElectrochem
+                                            ? 'Importe curvas de polarização potenciodinâmica (Tafel ASTM G102 e Passivação/Pite ASTM G61) ou espectros de impedância eletroquímica EIS (Frequência × Z′ × Z″), ou carregue um dos 3 exemplos calibrados.'
+                                            : 'Importe arquivos de equipamentos laboratoriais (EMIC, Instron, Shimadzu, Cary, OceanView) ou planilhas.'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -280,12 +291,62 @@ export function WelcomeLanding({
               isRaman ||
               isLuminescence ||
               isTribology ||
-              isMechTests
+              isMechTests ||
+              isElectrochem
                 ? 'md:grid-cols-3'
                 : 'md:grid-cols-2'
             }`}
           >
-            {isElectromag ? (
+            {isElectrochem ? (
+              <>
+                {ELECTROCHEM_SAMPLE_PRESETS.map((preset) => {
+                  const badges =
+                    preset.mode === 'tafel'
+                      ? ['ASTM G102', 'i_corr ≈ 25 µA/cm²', 'CR ≈ 0,285 mm/ano']
+                      : preset.mode === 'pitting'
+                        ? ['ASTM G61', 'E_pit ≈ +0,321 V', 'i_pass ≈ 2,1 µA/cm²']
+                        : ['ASTM G106', 'R_ct = 850 Ω·cm²', 'n = 0,88'];
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSelectElectrochemSample?.(preset)}
+                      className="group flex flex-col justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 p-4 text-left transition-all hover:border-blue-500/60 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#1A2234]/50 dark:hover:border-sky-400/60 dark:hover:bg-[#1A2234]"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                            <FileSpreadsheet
+                              className="h-4 w-4 text-blue-600 dark:text-sky-400"
+                              aria-hidden="true"
+                            />
+                            {preset.name}
+                          </span>
+                          <ArrowRight
+                            className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-sky-400"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                          {preset.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {badges.map((badge) => (
+                          <span
+                            key={badge}
+                            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-300"
+                          >
+                            {badge}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
+            ) : isElectromag ? (
               <>
                 {ELECTROMAG_SAMPLE_PRESETS.map((preset) => {
                   const badges =
