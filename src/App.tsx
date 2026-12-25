@@ -1,8 +1,11 @@
 import {
   Activity,
+  BookmarkPlus,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   FolderOpen,
   Moon,
   RotateCcw,
@@ -12,12 +15,39 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  useEffect,
   useMemo,
   useRef,
   useState,
   type DragEvent,
   type ReactNode,
 } from 'react';
+import {
+  createNotebookEntry,
+  extractElectrochemMetrics,
+  extractElectromagMetrics,
+  extractEprMetrics,
+  extractFtirMetrics,
+  extractLuminescenceMetrics,
+  extractMechTestsMetrics,
+  extractRamanMetrics,
+  extractRheologyMetrics,
+  extractTensileMetrics,
+  extractThermalKineticsMetrics,
+  extractThermalMetrics,
+  extractTmaDtaMetrics,
+  extractTribologyMetrics,
+  extractUvVisMetrics,
+  extractViscometryMetrics,
+  extractXrdMetrics,
+  extractXyFitMetrics,
+  loadNotebookEntries,
+  mergeNotebookEntries,
+  saveNotebookEntries,
+  type NotebookEntry,
+  type SessionImportMode,
+} from './core/session/sessionNotebook.ts';
+import { SessionNotebookDrawer } from './components/session/SessionNotebookDrawer.tsx';
 import {
   readScientificFile,
   SCIENTIFIC_FILE_ACCEPT,
@@ -689,6 +719,159 @@ export function App() {
   const [brushNotice, setBrushNotice] = useState<AnalysisWarning | null>(null);
   const [activeTab, setActiveTab] = useState<BottomTabId>('diagnostics');
   const [confirmNewSessionOpen, setConfirmNewSessionOpen] = useState(false);
+
+  const [notebookEntries, setNotebookEntries] = useState<NotebookEntry[]>(() =>
+    loadNotebookEntries(),
+  );
+  const [notebookStorageError, setNotebookStorageError] = useState<string | null>(
+    null,
+  );
+  const [notebookDrawerOpen, setNotebookDrawerOpen] = useState(false);
+  const [justRecorded, setJustRecorded] = useState(false);
+
+  useEffect(() => {
+    const res = saveNotebookEntries(notebookEntries);
+    setNotebookStorageError(res.ok ? null : (res.error ?? 'Erro ao persistir caderno.'));
+  }, [notebookEntries]);
+
+  const activeNotebookSnapshot = useMemo(() => {
+    let sampleName = '';
+    let summaryMetrics: Record<string, string> = {};
+
+    if (isUvVis && uvvisWorkspace.activeSpecimen?.result) {
+      sampleName = uvvisWorkspace.activeSpecimen.name;
+      summaryMetrics = extractUvVisMetrics(uvvisWorkspace.activeSpecimen.result);
+    } else if (isXrd && xrdWorkspace.activeSpecimen?.result) {
+      sampleName = xrdWorkspace.activeSpecimen.name;
+      summaryMetrics = extractXrdMetrics(xrdWorkspace.activeSpecimen.result);
+    } else if (isFtir && ftirWorkspace.activeSpecimen?.result) {
+      sampleName = ftirWorkspace.activeSpecimen.name;
+      summaryMetrics = extractFtirMetrics(ftirWorkspace.activeSpecimen.result);
+    } else if (isRaman && ramanWorkspace.activeSpecimen?.result) {
+      sampleName = ramanWorkspace.activeSpecimen.name;
+      summaryMetrics = extractRamanMetrics(ramanWorkspace.activeSpecimen.result);
+    } else if (isLuminescence && luminescenceWorkspace.activeSpecimen?.result) {
+      sampleName = luminescenceWorkspace.activeSpecimen.name;
+      summaryMetrics = extractLuminescenceMetrics(
+        luminescenceWorkspace.activeSpecimen.result,
+      );
+    } else if (isThermal) {
+      if (thermalSubWorkspace === 'kinetics' && thermalKineticsWorkspace.result) {
+        sampleName = thermalKineticsWorkspace.activeSampleName || 'Cinética Térmica';
+        summaryMetrics = extractThermalKineticsMetrics(thermalKineticsWorkspace.result);
+      } else if (thermalWorkspace.activeSpecimen?.result) {
+        sampleName = thermalWorkspace.activeSpecimen.name;
+        summaryMetrics = extractThermalMetrics(thermalWorkspace.activeSpecimen.result);
+      }
+    } else if (isTmaDta && tmadtaWorkspace.activeSpecimen?.result) {
+      sampleName = tmadtaWorkspace.activeSpecimen.name;
+      summaryMetrics = extractTmaDtaMetrics(tmadtaWorkspace.activeSpecimen.result);
+    } else if (isRheology && rheologyWorkspace.activeSpecimen?.result) {
+      sampleName = rheologyWorkspace.activeSpecimen.name;
+      summaryMetrics = extractRheologyMetrics(rheologyWorkspace.activeSpecimen.result);
+    } else if (isViscometry && viscometryWorkspace.activeSample?.result) {
+      sampleName = viscometryWorkspace.activeSample.name;
+      summaryMetrics = extractViscometryMetrics(viscometryWorkspace.activeSample.result);
+    } else if (isEpr && eprWorkspace.activeSpecimen?.result) {
+      sampleName = eprWorkspace.activeSpecimen.name;
+      summaryMetrics = extractEprMetrics(eprWorkspace.activeSpecimen.result);
+    } else if (isTribology && tribologyWorkspace.activeSample?.result) {
+      sampleName = tribologyWorkspace.activeSample.name;
+      summaryMetrics = extractTribologyMetrics(tribologyWorkspace.activeSample.result);
+    } else if (isXyFit && xyfitWorkspace.activeSample?.result) {
+      sampleName = xyfitWorkspace.activeSample.name;
+      summaryMetrics = extractXyFitMetrics(xyfitWorkspace.activeSample.result);
+    } else if (isMechTests && mechtestsWorkspace.activeSample?.result) {
+      sampleName = mechtestsWorkspace.activeSample.name;
+      summaryMetrics = extractMechTestsMetrics(mechtestsWorkspace.activeSample.result);
+    } else if (isElectromag && electromagWorkspace.activeSample?.result) {
+      sampleName = electromagWorkspace.activeSample.name;
+      summaryMetrics = extractElectromagMetrics(electromagWorkspace.activeSample.result);
+    } else if (isElectrochem && electrochemWorkspace.activeSample?.result) {
+      sampleName = electrochemWorkspace.activeSample.name;
+      summaryMetrics = extractElectrochemMetrics(electrochemWorkspace.activeSample.result);
+    } else if (!isUvVis && !isXrd && !isFtir && !isRaman && !isLuminescence && !isThermal && !isTmaDta && !isRheology && !isViscometry && !isEpr && !isTribology && !isXyFit && !isMechTests && !isElectromag && !isElectrochem && activeSpecimen?.result) {
+      sampleName = activeSpecimen.name;
+      summaryMetrics = extractTensileMetrics(activeSpecimen.result);
+    }
+
+    if (Object.keys(summaryMetrics).length === 0) return null;
+
+    return {
+      sampleName: sampleName || activeTechnique.name,
+      techniqueId: activeTechnique.id,
+      techniqueLabel: activeTechnique.name,
+      summaryMetrics,
+    };
+  }, [
+    isUvVis,
+    isXrd,
+    isFtir,
+    isRaman,
+    isLuminescence,
+    isThermal,
+    thermalSubWorkspace,
+    isTmaDta,
+    isRheology,
+    isViscometry,
+    isEpr,
+    isTribology,
+    isXyFit,
+    isMechTests,
+    isElectromag,
+    isElectrochem,
+    uvvisWorkspace.activeSpecimen,
+    xrdWorkspace.activeSpecimen,
+    ftirWorkspace.activeSpecimen,
+    ramanWorkspace.activeSpecimen,
+    luminescenceWorkspace.activeSpecimen,
+    thermalWorkspace.activeSpecimen,
+    thermalKineticsWorkspace.result,
+    thermalKineticsWorkspace.activeSampleName,
+    tmadtaWorkspace.activeSpecimen,
+    rheologyWorkspace.activeSpecimen,
+    viscometryWorkspace.activeSample,
+    eprWorkspace.activeSpecimen,
+    tribologyWorkspace.activeSample,
+    xyfitWorkspace.activeSample,
+    mechtestsWorkspace.activeSample,
+    electromagWorkspace.activeSample,
+    electrochemWorkspace.activeSample,
+    activeSpecimen,
+    activeTechnique,
+  ]);
+
+  const handleRecordCurrentResult = () => {
+    if (!activeNotebookSnapshot) return;
+    const entry = createNotebookEntry(activeNotebookSnapshot);
+    setNotebookEntries((prev) => [entry, ...prev]);
+    setJustRecorded(true);
+    window.setTimeout(() => setJustRecorded(false), 1800);
+  };
+
+  const handleUpdateNotebookEntry = (
+    id: string,
+    patch: { sampleName?: string; notes?: string },
+  ) => {
+    setNotebookEntries((prev) =>
+      prev.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
+    );
+  };
+
+  const handleRemoveNotebookEntry = (id: string) => {
+    setNotebookEntries((prev) => prev.filter((entry) => entry.id !== id));
+  };
+
+  const handleClearNotebook = () => {
+    setNotebookEntries([]);
+  };
+
+  const handleImportNotebookEntries = (
+    incoming: readonly NotebookEntry[],
+    mode: SessionImportMode,
+  ) => {
+    setNotebookEntries((prev) => mergeNotebookEntries(prev, incoming, mode));
+  };
 
   const handleRequestNewSession = () => {
     if (activeSessionCount === 0) return;
@@ -2074,6 +2257,39 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {activeNotebookSnapshot && (
+              <button
+                type="button"
+                onClick={handleRecordCurrentResult}
+                aria-label="Registrar no resumo"
+                title="Registrar métricas atuais da amostra no Caderno de Resumo"
+                className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/80 px-2.5 py-1.5 text-sm leading-snug font-medium text-blue-700 transition-colors hover:bg-blue-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-500/25"
+              >
+                {justRecorded ? (
+                  <Check className="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
+                ) : (
+                  <BookmarkPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">
+                  {justRecorded ? 'Registrado' : 'Registrar no resumo'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setNotebookDrawerOpen(true)}
+              aria-label={`Caderno de Resumo (${notebookEntries.length})`}
+              title="Abrir Caderno de Resumo da Sessão"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm leading-snug font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-700 dark:border-slate-700 dark:bg-[#1A2234] dark:text-slate-200 dark:hover:border-sky-500/40 dark:hover:bg-slate-800 dark:hover:text-sky-300"
+            >
+              <ClipboardList className="h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400" aria-hidden="true" />
+              <span className="hidden sm:inline">Caderno</span>
+              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                {notebookEntries.length}
+              </span>
+            </button>
+
             {activeSessionCount > 0 && (
               <button
                 type="button"
@@ -6397,6 +6613,17 @@ export function App() {
         onClose={() => setStandardsModalOpen(false)}
         techniqueName={activeTechnique.name}
         methodology={activeTechnique.methodology}
+      />
+
+      <SessionNotebookDrawer
+        open={notebookDrawerOpen}
+        onClose={() => setNotebookDrawerOpen(false)}
+        entries={notebookEntries}
+        storageError={notebookStorageError}
+        onUpdateEntry={handleUpdateNotebookEntry}
+        onRemoveEntry={handleRemoveNotebookEntry}
+        onClearAll={handleClearNotebook}
+        onImportEntries={handleImportNotebookEntries}
       />
 
       <ConfirmDialog

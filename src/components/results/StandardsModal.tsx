@@ -1,4 +1,4 @@
-import { BookOpen, ShieldCheck, X } from 'lucide-react';
+import { BookOpen, Info, ShieldCheck, X } from 'lucide-react';
 import { useEffect } from 'react';
 import type { MethodologyDoc } from '../../core/types/index.ts';
 import {
@@ -98,6 +98,21 @@ export function StandardsModal({
 
         {/* Corpo com rolagem interna */}
         <div className="max-h-[82vh] space-y-6 overflow-y-auto px-5 py-5 text-sm text-slate-700 dark:text-slate-300">
+          <div className="flex items-start gap-3 rounded-lg border border-blue-200/80 bg-blue-50/70 p-3.5 text-xs leading-relaxed text-slate-700 dark:border-sky-500/25 dark:bg-sky-950/30 dark:text-slate-200">
+            <Info
+              className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400"
+              aria-hidden="true"
+            />
+            <div>
+              <p className="font-semibold text-slate-900 dark:text-slate-100">
+                Escopo Científico e Responsabilidade Experimental
+              </p>
+              <p className="mt-1">
+                O PlotMat executa localmente no navegador os modelos matemáticos, ajustes numéricos e equações das normas técnicas citadas, mas não substitui a calibração do equipamento, o controle experimental do ensaio, a validação metrológica nem a interpretação física pelo pesquisador.
+              </p>
+            </div>
+          </div>
+
           <section>
             <h3 className="mb-3 text-[13px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
               1. Normas Técnicas Aplicadas
