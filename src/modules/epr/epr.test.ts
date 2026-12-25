@@ -330,4 +330,42 @@ describe('Módulo CW-EPR / RPE (src/modules/epr)', () => {
     expect(eprModule.methodology.formulas.length).toBeGreaterThanOrEqual(5);
     expect(eprModule.methodology.appliedStandards?.some((s) => s.code.includes('51607'))).toBe(true);
   });
+
+  it('não agrupa linhas de espécies paramagnéticas distintas (159 mT fraca e 325 mT forte, razão ~6:1) como multipleto hiperfino e mantém fator g na linha dominante', () => {
+    const freqGhz = 9.5;
+    const field: number[] = [];
+    const intensity: number[] = [];
+
+    for (let b = 100; b <= 400 + 1e-9; b += 0.2) {
+      const weakLine = evalLorentzianDerivative(b, 150, 158.6, 4.0);
+      const strongCuLine = evalLorentzianDerivative(b, 900, 325.3, 4.5);
+      field.push(Number(b.toFixed(4)));
+      intensity.push(weakLine + strongCuLine);
+    }
+
+    const res = computeEpr(
+      { field, intensity },
+      {
+        microwaveFreqGhz: freqGhz,
+        derivativeBaseline: 'linear',
+        absorptionBaseline: 'linear',
+        lineshapeModel: 'auto',
+      },
+    );
+
+    expect(res.lines).toHaveLength(2);
+    expect(res.hyperfine).toBeNull();
+    expect(res.primaryLine).not.toBeNull();
+    expect(Math.abs((res.primaryLine?.b0Mt ?? 0) - 325.3)).toBeLessThan(0.5);
+    expect(res.primaryLine?.gFactor ?? 0).toBeGreaterThanOrEqual(2.07);
+    expect(res.primaryLine?.gFactor ?? 0).toBeLessThanOrEqual(2.09);
+
+    expect(res.lineshapeFit).not.toBeNull();
+    expect(res.lineshapeFit?.gFactor ?? 0).toBeGreaterThanOrEqual(2.07);
+    expect(res.lineshapeFit?.gFactor ?? 0).toBeLessThanOrEqual(2.09);
+
+    expect(
+      res.warnings.some((w) => w.code === 'MULTIPLE_PARAMAGNETIC_SPECIES'),
+    ).toBe(true);
+  });
 });

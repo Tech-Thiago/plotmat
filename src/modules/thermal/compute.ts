@@ -291,6 +291,158 @@ function intersectTwoLines(
   return Number.isFinite(x) ? x : null;
 }
 
+const TGA_MIN_DT_MERGE_C = 0.05;
+const TGA_MIN_RESAMPLE_STEP_C = 0.1;
+
+function linearInterpolateSeries(
+  srcX: readonly number[],
+  srcY: readonly number[],
+  targetX: readonly number[],
+): number[] {
+  const m = srcX.length;
+  if (m === 0) return new Array<number>(targetX.length).fill(0);
+  if (m === 1) return new Array<number>(targetX.length).fill(srcY[0]);
+
+  const out = new Array<number>(targetX.length);
+  let j = 0;
+  for (let i = 0; i < targetX.length; i += 1) {
+    const tx = targetX[i];
+    if (tx <= srcX[0]) {
+      out[i] = srcY[0];
+      continue;
+    }
+    if (tx >= srcX[m - 1]) {
+      out[i] = srcY[m - 1];
+      continue;
+    }
+    while (j + 1 < m - 1 && srcX[j + 1] < tx) {
+      j += 1;
+    }
+    const dx = srcX[j + 1] - srcX[j];
+    if (dx <= 0) {
+      out[i] = srcY[j];
+    } else {
+      const frac = (tx - srcX[j]) / dx;
+      out[i] = srcY[j] + frac * (srcY[j + 1] - srcY[j]);
+    }
+  }
+  return out;
+}
+
+function computeRobustDtg(
+  temperatureC: readonly number[],
+  massSeries: readonly number[],
+  dtgWin: number,
+  dtgPoly: number,
+): number[] {
+  const n = temperatureC.length;
+  if (n < 2) return new Array<number>(n).fill(0);
+
+  let minDt = Infinity;
+  let maxDt = 0;
+  const positiveDts: number[] = [];
+  const regularDts: number[] = [];
+
+  for (let i = 1; i < n; i += 1) {
+    const dt = temperatureC[i] - temperatureC[i - 1];
+    if (dt < minDt) minDt = dt;
+    if (dt > maxDt) maxDt = dt;
+    if (dt > 0) {
+      positiveDts.push(dt);
+      if (dt >= TGA_MIN_DT_MERGE_C) {
+        regularDts.push(dt);
+      }
+    }
+  }
+
+  const medianDt =
+    regularDts.length > 0
+      ? computeMedian(regularDts)
+      : computeMedian(positiveDts);
+
+  const isIrregularSpacing =
+    medianDt > 0 && (minDt < 0.25 * medianDt || maxDt > 4 * medianDt);
+
+  if (minDt >= TGA_MIN_DT_MERGE_C && !isIrregularSpacing) {
+    return savitzkyGolayDerivative(temperatureC, massSeries, dtgWin, dtgPoly);
+  }
+
+  // Agrupa pontos com temperatura quase duplicada (ΔT < 0,05 °C) calculando médias
+  const maxClusterSpan = Math.min(0.5, Math.max(0.25, medianDt * 0.5));
+  const collapsedT: number[] = [];
+  const collapsedMass: number[] = [];
+
+  let i = 0;
+  while (i < n) {
+    const clusterStartT = temperatureC[i];
+    let sumT = temperatureC[i];
+    let sumM = massSeries[i];
+    let count = 1;
+
+    while (
+      i + count < n &&
+      temperatureC[i + count] - temperatureC[i + count - 1] <
+        TGA_MIN_DT_MERGE_C &&
+      temperatureC[i + count] - clusterStartT <= maxClusterSpan
+    ) {
+      sumT += temperatureC[i + count];
+      sumM += massSeries[i + count];
+      count += 1;
+    }
+
+    collapsedT.push(sumT / count);
+    collapsedMass.push(sumM / count);
+    i += count;
+  }
+
+  if (collapsedT.length < MIN_VALID_POINTS) {
+    if (collapsedT.length >= 3) {
+      const smallWin = clampOddWindow(dtgWin, 3, collapsedT.length);
+      const smallPoly = Math.min(dtgPoly, smallWin - 1);
+      const smallDtg = savitzkyGolayDerivative(
+        collapsedT,
+        collapsedMass,
+        smallWin,
+        smallPoly,
+      );
+      return linearInterpolateSeries(collapsedT, smallDtg, temperatureC);
+    }
+    return new Array<number>(n).fill(0);
+  }
+
+  const collapsedDts: number[] = [];
+  for (let k = 1; k < collapsedT.length; k += 1) {
+    const dt = collapsedT[k] - collapsedT[k - 1];
+    if (dt > 0) collapsedDts.push(dt);
+  }
+  const medianCollapsedDt = computeMedian(collapsedDts);
+  const gridStep = Math.max(medianCollapsedDt, TGA_MIN_RESAMPLE_STEP_C);
+
+  const tStart = collapsedT[0];
+  const tEnd = collapsedT[collapsedT.length - 1];
+  const tSpan = tEnd - tStart;
+  if (tSpan <= 0) {
+    return new Array<number>(n).fill(0);
+  }
+
+  const gridCount = Math.max(
+    MIN_VALID_POINTS,
+    Math.floor(tSpan / gridStep) + 1,
+  );
+  const actualStep = tSpan / (gridCount - 1);
+  const gridT = new Array<number>(gridCount);
+  for (let k = 0; k < gridCount; k += 1) {
+    gridT[k] = k === gridCount - 1 ? tEnd : tStart + k * actualStep;
+  }
+
+  const gridMass = linearInterpolateSeries(collapsedT, collapsedMass, gridT);
+  const gridWin = clampOddWindow(dtgWin, 5, gridCount);
+  const gridPoly = Math.min(dtgPoly, gridWin - 1);
+  const gridDtg = savitzkyGolayDerivative(gridT, gridMass, gridWin, gridPoly);
+
+  return linearInterpolateSeries(gridT, gridDtg, temperatureC);
+}
+
 function computeTga(
   temperatureC: readonly number[],
   rawSignal: readonly number[],
@@ -360,7 +512,7 @@ function computeTga(
     ? massSmoothedPct
     : savitzkyGolay(massPct, dtgWin, dtgPoly);
 
-  const dtgPctPerC = savitzkyGolayDerivative(
+  const dtgPctPerC = computeRobustDtg(
     temperatureC,
     massSmoothedPct,
     dtgWin,
@@ -375,12 +527,34 @@ function computeTga(
 
   // Taxa de perda de massa positiva (%/°C) para detecção de vales da DTG
   const lossRate = dtgPctPerC.map((v) => Math.max(0, -v));
-  let maxRate = 0;
+  const edgeIdxMargin =
+    n >= 15
+      ? Math.min(Math.floor(n * 0.05), Math.max(2, Math.floor(dtgWin / 2)))
+      : 0;
+  const tSpanTotal = temperatureC[n - 1] - temperatureC[0];
+  const edgeTempMargin = tSpanTotal > 0 ? Math.min(5, tSpanTotal * 0.02) : 0;
+
+  let globalMaxRate = 0;
+  let interiorMaxRate = 0;
   for (let i = 0; i < n; i += 1) {
-    if (lossRate[i] > maxRate) maxRate = lossRate[i];
+    if (lossRate[i] > globalMaxRate) globalMaxRate = lossRate[i];
+    const inInterior =
+      i >= edgeIdxMargin &&
+      i <= n - 1 - edgeIdxMargin &&
+      temperatureC[i] >= temperatureC[0] + edgeTempMargin &&
+      temperatureC[i] <= temperatureC[n - 1] - edgeTempMargin;
+    if (inInterior && lossRate[i] > interiorMaxRate) {
+      interiorMaxRate = lossRate[i];
+    }
   }
+  const referenceMaxRate =
+    interiorMaxRate > 0 ? interiorMaxRate : globalMaxRate;
   const sigmaRate = estimateNoiseSigmaMad(lossRate);
-  const rateThreshold = Math.max(4 * sigmaRate, 0.005, maxRate * 0.015);
+  const rateThreshold = Math.max(
+    4 * sigmaRate,
+    0.005,
+    referenceMaxRate * 0.015,
+  );
 
   const rawCandidates = findProminentLocalMaxima(lossRate, rateThreshold)
     .filter((c) => lossRate[c.index] >= rateThreshold)

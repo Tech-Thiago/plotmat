@@ -467,6 +467,11 @@ function detectDerivativeLines(
   return lines;
 }
 
+const MAX_HYPERFINE_COUPLING_MT = 50;
+const MAX_HYPERFINE_AMPLITUDE_RATIO = 3.5;
+const MAX_HYPERFINE_LINEWIDTH_RATIO = 2.5;
+const MAX_HYPERFINE_SPACING_CV = 0.15;
+
 function analyzeHyperfine(
   lines: readonly EprDetectedLine[],
   freqGhz: number,
@@ -482,14 +487,50 @@ function analyzeHyperfine(
     spacingsMt.reduce((acc, v) => acc + v, 0) / spacingsMt.length;
   if (!Number.isFinite(meanA) || meanA <= 0) return null;
 
+  // 1. Espaçamento médio A dentro de uma faixa hiperfina plausível (≤ 50 mT / 500 G)
+  if (meanA > MAX_HYPERFINE_COUPLING_MT) {
+    return null;
+  }
+
+  // 2. Intensidades pico-a-pico (I_pp) na mesma ordem de grandeza
+  let minAmp = Infinity;
+  let maxAmp = 0;
+  let minWidth = Infinity;
+  let maxWidth = 0;
+  for (const line of lines) {
+    if (line.amplitudePp < minAmp) minAmp = line.amplitudePp;
+    if (line.amplitudePp > maxAmp) maxAmp = line.amplitudePp;
+    if (line.deltaBppMt < minWidth) minWidth = line.deltaBppMt;
+    if (line.deltaBppMt > maxWidth) maxWidth = line.deltaBppMt;
+  }
+
+  if (
+    !Number.isFinite(minAmp) ||
+    !Number.isFinite(maxAmp) ||
+    minAmp <= 0 ||
+    maxAmp / minAmp > MAX_HYPERFINE_AMPLITUDE_RATIO
+  ) {
+    return null;
+  }
+
+  // 3. Larguras de linha (ΔB_pp) compatíveis
+  if (
+    !Number.isFinite(minWidth) ||
+    !Number.isFinite(maxWidth) ||
+    minWidth <= 0 ||
+    maxWidth / minWidth > MAX_HYPERFINE_LINEWIDTH_RATIO
+  ) {
+    return null;
+  }
+
   const variance =
     spacingsMt.reduce((acc, v) => acc + (v - meanA) * (v - meanA), 0) /
     spacingsMt.length;
   const stdA = Math.sqrt(variance);
   const cv = stdA / meanA;
 
-  // Exige regularidade do espaçamento (CV < 15%) para classificar como multipleto hiperfino
-  if (lines.length >= 3 && cv >= 0.15) {
+  // 4. Exige regularidade do espaçamento (CV < 15%) para classificar como multipleto hiperfino
+  if (lines.length >= 3 && cv >= MAX_HYPERFINE_SPACING_CV) {
     return null;
   }
 
@@ -1001,6 +1042,14 @@ export function computeEpr(
   }
 
   const hyperfine = analyzeHyperfine(lines, resolved.microwaveFreqGhz);
+
+  if (lines.length >= 2 && hyperfine === null) {
+    warnings.push({
+      level: 'info',
+      code: 'MULTIPLE_PARAMAGNETIC_SPECIES',
+      message: `Foram detectadas ${lines.length} linhas de ressonância que não satisfazem critérios físicos de multipleto hiperfino único (A ≤ 50 mT, amplitudes e larguras compatíveis e espaçamento regular); tratadas como espécies/componentes paramagnéticas distintas, mantendo o fator g principal na linha dominante${primaryLine ? ` (B₀ = ${primaryLine.b0Mt.toFixed(2)} mT${primaryLine.gFactor !== null ? `, g = ${primaryLine.gFactor.toFixed(4)}` : ''})` : ''}.`,
+    });
+  }
 
   // Estágio 2 — 1ª Integração (Absorção) e 2ª Integração (Integral Dupla DI)
   const rawAbsorption =

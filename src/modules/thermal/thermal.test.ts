@@ -540,4 +540,62 @@ describe('modules/thermal — Etapa 1 (Motor de Cálculo TGA / DSC)', () => {
       );
     }
   });
+
+  it('9. TGA com estabilização isotérmica inicial ruidosa (27,0–27,2 °C) não gera spike artificial na DTG e detecta perda real de ~6% entre 55 °C e 125 °C', () => {
+    const rng = createRng(27100);
+    const rawTemperature: number[] = [];
+    const rawSignal: number[] = [];
+
+    // ~20 pontos oscilando em 27,0–27,2 °C com pequena deriva de massa
+    for (let i = 0; i < 20; i += 1) {
+      const tOsc = 27.1 + 0.08 * Math.sin(i * 1.1) + (rng() - 0.5) * 0.04;
+      const mDrift = 100.0 - 0.005 * i + gaussianNoise(rng, 0.01);
+      rawTemperature.push(tOsc);
+      rawSignal.push(mDrift);
+    }
+
+    // Rampa de aquecimento de 28 °C a 250 °C com perda real de ~6,0% entre 55 °C e 125 °C (total ~6,1%)
+    const rampT = buildGrid(28, 250, 1);
+    for (const T of rampT) {
+      const stepLoss = 6.0 / (1 + Math.exp((T - 90) / 10));
+      rawTemperature.push(T);
+      rawSignal.push(93.9 + stepLoss + gaussianNoise(rng, 0.015));
+    }
+
+    const res = computeThermal(
+      { rawTemperature, rawSignal, sampleName: 'Amostra_Isotermica_Inicial' },
+      { mode: 'tga', minStepMassLossPct: 2.0 },
+    );
+
+    const tga = res.tga!;
+    expect(tga.dtgPctPerC.every(Number.isFinite)).toBe(true);
+
+    // Pico máximo de |DTG| e de perda (-DTG) deve estar na faixa física da decomposição (55–125 °C)
+    let maxAbsIdx = 0;
+    let maxLossIdx = 0;
+    let maxDtgLowT = 0;
+    for (let i = 0; i < res.temperatureC.length; i += 1) {
+      const absDtg = Math.abs(tga.dtgPctPerC[i]);
+      const lossDtg = -tga.dtgPctPerC[i];
+      if (absDtg > Math.abs(tga.dtgPctPerC[maxAbsIdx])) maxAbsIdx = i;
+      if (lossDtg > -tga.dtgPctPerC[maxLossIdx]) maxLossIdx = i;
+      if (res.temperatureC[i] <= 30 && absDtg > maxDtgLowT) {
+        maxDtgLowT = absDtg;
+      }
+    }
+
+    expect(res.temperatureC[maxAbsIdx]).toBeGreaterThanOrEqual(55);
+    expect(res.temperatureC[maxAbsIdx]).toBeLessThanOrEqual(125);
+    expect(res.temperatureC[maxLossIdx]).toBeGreaterThanOrEqual(55);
+    expect(res.temperatureC[maxLossIdx]).toBeLessThanOrEqual(125);
+    expect(maxDtgLowT).toBeLessThan(Math.abs(tga.dtgPctPerC[maxLossIdx]));
+    expect(maxDtgLowT).toBeLessThan(0.5);
+
+    expect(tga.steps.length).toBeGreaterThanOrEqual(1);
+    const mainStep = tga.steps[0];
+    expect(mainStep.tPeakDtgC).toBeGreaterThanOrEqual(55);
+    expect(mainStep.tPeakDtgC).toBeLessThanOrEqual(125);
+    expect(mainStep.massLossPct).toBeGreaterThan(4.5);
+    expect(mainStep.massLossPct).toBeLessThan(7.5);
+  });
 });
